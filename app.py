@@ -1,22 +1,24 @@
 import string
-
 import pandas as pd
 import streamlit as st
+from backend.calculator import (calculate_split, calculate_tax)
 
-st.set_page_config(page_title="Bill Splitter", page_icon="🧾")
+st.set_page_config(page_title ="Bill Splitter", page_icon="🧾")
 
 # ---------- session state (this is how the app remembers things between clicks) ----------
+
 defaults = {
-    "page": "main",          # main / upload / calc / summary
+    "page": "main",          #main/ upload/ calc/ summary
     "bill_name": "",
-    "bill_items": pd.DataFrame({"Item": ["", ""], "Price": [0.0, 0.0]}),
+    "items": pd.DataFrame({"Item": ["", ""], "Price": [0.0, 0.0]}),
     "tax": 0.0,
     "service": 0.0,
     "n_people": 2,
     "assignments": {},       # item index -> list of people
     "saved_bills": [],       # list of finished bills for the "Bills" box
-    "confirmed": False,      # True after the user confirms the bill and picks people
+
 }
+
 for key, value in defaults.items():
     if key not in st.session_state:
         st.session_state[key] = value
@@ -24,7 +26,6 @@ for key, value in defaults.items():
 
 def go(page):
     st.session_state.page = page
-
 
 def people_names(n):
     # Anonymous A, B, C ... like in your sketch
@@ -41,10 +42,8 @@ def participants_dialog():
     if st.button("OK", use_container_width=True):
         st.session_state.n_people = int(n)
         st.session_state.assignments = {}  # reset choices
-        st.session_state.confirmed = True
         go("calc")
         st.rerun()
-
 
 # ---------- Page 1: Main page ----------
 def main_page():
@@ -86,8 +85,8 @@ def upload_page():
                    "For now, type the items below.")
 
     st.write("Items (use the empty row at the bottom to add an item)")
-    st.session_state.bill_items = st.data_editor(
-        st.session_state.bill_items,
+    st.session_state.items = st.data_editor(
+        st.session_state.items,
         num_rows="dynamic",   # this gives you the "Add item" row
         use_container_width=True,
         column_config={"Price": st.column_config.NumberColumn(format="%.2f", min_value=0.0)},
@@ -100,14 +99,14 @@ def upload_page():
     )
 
     if st.button("Confirm", type="primary"):
-        items = st.session_state.bill_items.dropna()
+        items = st.session_state.items.dropna()
         items = items[items["Item"].astype(str).str.strip() != ""]
         if st.session_state.bill_name.strip() == "":
             st.error("Please enter a bill name.")
         elif items.empty:
             st.error("Please add at least one item.")
         else:
-            st.session_state.bill_items = items.reset_index(drop=True)
+            st.session_state.items = items.reset_index(drop=True)
             participants_dialog()
 
 
@@ -118,7 +117,7 @@ def calc_page():
     st.caption("Everyone shares each item equally by default. "
                "Remove a person from an item if they did not have it.")
 
-    for i, row in st.session_state.bill_items.iterrows():
+    for i, row in st.session_state.items.iterrows():
         chosen = st.multiselect(
             f"{i + 1}. {row['Item']}  (RM {row['Price']:.2f})",
             options=people,
@@ -138,22 +137,13 @@ def calc_page():
 def summary_page():
     st.title("Summary")
     people = people_names(st.session_state.n_people)
-    owed = {p: 0.0 for p in people}
 
-    for i, row in st.session_state.bill_items.iterrows():
-        chosen = st.session_state.assignments.get(i, people)
-        if not chosen:
-            st.warning(f"Nobody is paying for '{row['Item']}'.")
-            continue
-        share = row["Price"] / len(chosen)
-        for p in chosen:
-            owed[p] += share
+    owed = calculate_split(st.session_state.items, st.session_state.assignments, people)
+    owed = calculate_tax(owed, st.session_state.tax + st.session_state.service)
 
-    # tax and service charge are added in proportion to what each person ordered
-    factor = 1 + (st.session_state.tax + st.session_state.service) / 100
     result = pd.DataFrame(
         {"Person": list(owed.keys()),
-         "Amount (RM)": [round(v * factor, 2) for v in owed.values()]}
+         "Amount (RM)": [round(v, 2) for v in owed.values()]}
     )
     st.dataframe(result, hide_index=True, use_container_width=True)
     total = result["Amount (RM)"].sum()
@@ -168,37 +158,9 @@ def summary_page():
             {"name": st.session_state.bill_name, "total": total}
         )
         st.session_state.bill_name = ""
-        st.session_state.confirmed = False
         go("main")
         st.rerun()
 
-
-# ---------- Sidebar: jump to any page ----------
-def sidebar():
-    st.sidebar.title("🧾 Bill Splitter")
-    pages = [
-        ("main", "🏠 Main page", True),
-        ("upload", "📤 Upload bill", True),
-        # these two need a confirmed bill first, so they stay locked until then
-        ("calc", "🧮 Calculation", st.session_state.confirmed),
-        ("summary", "📊 Summary", st.session_state.confirmed),
-    ]
-    for page_id, label, enabled in pages:
-        is_current = st.session_state.page == page_id
-        if st.sidebar.button(
-            label,
-            key=f"nav_{page_id}",
-            disabled=not enabled,
-            type="primary" if is_current else "secondary",
-            use_container_width=True,
-        ):
-            go(page_id)
-            st.rerun()
-    if not st.session_state.confirmed:
-        st.sidebar.caption("Confirm a bill first to open Calculation and Summary.")
-
-
-sidebar()
 
 # ---------- router ----------
 {
