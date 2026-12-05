@@ -1,7 +1,10 @@
+from pathlib import Path
+from typing import Any
+
 from paddlex import create_pipeline
 
 
-_ocr_pipeline = None
+_ocr_pipeline: Any | None = None
 
 
 def get_ocr_pipeline():
@@ -11,18 +14,35 @@ def get_ocr_pipeline():
     return _ocr_pipeline
 
 
-def extract_text(image_path: str) -> str:
+def _extract_texts_from_result(result: Any) -> list[str]:
+    data = getattr(result, "json", None)
+    if callable(data):
+        data = data()
+    if not isinstance(data, dict):
+        data = result if isinstance(result, dict) else {}
+
+    res = data.get("res", data)
+    rec_texts = res.get("rec_texts") if isinstance(res, dict) else None
+    if not rec_texts:
+        return []
+
+    return [str(line).strip() for line in rec_texts if str(line).strip()]
+
+
+def extract_text(image_path: str | Path) -> str:
+    path = Path(image_path)
+    if not path.is_file():
+        raise FileNotFoundError(f"Receipt image not found: {path}")
+
     results = get_ocr_pipeline().predict(
-        input=image_path,
+        input=str(path),
         use_doc_orientation_classify=False,
         use_doc_unwarping=False,
         use_textline_orientation=False,
     )
 
+    lines: list[str] = []
     for result in results:
-        data = result.json
-        texts = data["res"]["rec_texts"]
+        lines.extend(_extract_texts_from_result(result))
 
-        return "\n".join(texts)
-
-    return ""
+    return "\n".join(lines)

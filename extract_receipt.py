@@ -1,16 +1,51 @@
 import json
 import os
+from typing import Any
 
 from openai import OpenAI
 
+ILMU_BASE_URL = "https://api.ilmu.ai/v1"
+ILMU_MODEL = "ilmu-glm-5.3"
 
-client = OpenAI(
-    base_url="https://api.ilmu.ai/v1",
-    api_key=os.environ["ILMU_API_KEY"],
-)
+_client: OpenAI | None = None
+_dotenv_loaded = False
 
 
-def extract_receipt(ocr_text):
+def _ensure_env_loaded() -> None:
+    global _dotenv_loaded
+    if _dotenv_loaded:
+        return
+    _dotenv_loaded = True
+    try:
+        from dotenv import load_dotenv
+
+        load_dotenv()
+    except ImportError:
+        pass
+
+
+def get_client() -> OpenAI:
+    global _client
+    if _client is None:
+        _ensure_env_loaded()
+        api_key = os.getenv("ILMU_API_KEY")
+        if not api_key:
+            raise RuntimeError(
+                "ILMU_API_KEY is not set. Add it to your environment or .env file."
+            )
+        _client = OpenAI(base_url=ILMU_BASE_URL, api_key=api_key)
+    return _client
+
+
+def extract_receipt(ocr_text: str) -> dict[str, Any]:
+    if not ocr_text or not ocr_text.strip():
+        return {
+            "items": [],
+            "tax": 0.0,
+            "service": 0.0,
+            "total": 0.0,
+        }
+
     prompt = f"""
 You are extracting information from a restaurant receipt.
 
@@ -49,8 +84,8 @@ OCR text:
 {ocr_text}
 """
 
-    response = client.chat.completions.create(
-        model="ilmu-glm-5.3",
+    response = get_client().chat.completions.create(
+        model=ILMU_MODEL,
         messages=[
             {
                 "role": "user",
@@ -62,11 +97,6 @@ OCR text:
         },
     )
 
-
     result = response.choices[0].message.content
-
-    # print("\n===== ILMU RAW RESPONSE =====")
-    # print(result)
-    # print("=============================")
 
     return json.loads(result)
