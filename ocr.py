@@ -1,3 +1,21 @@
+import os
+
+#environment flags
+os.environ.setdefault("FLAGS_enable_pir_api", "0")
+os.environ.setdefault("FLAGS_enable_pir_in_executor", "0")
+os.environ.setdefault("FLAGS_use_mkldnn", "0")
+os.environ.setdefault("PADDLE_PDX_DISABLE_MODEL_SOURCE_CHECK", "True")
+
+import paddle
+
+paddle.set_flags(
+    {
+        "FLAGS_enable_pir_api": 0,
+        "FLAGS_enable_pir_in_executor": 0,
+        "FLAGS_use_mkldnn": 0,
+    }
+)
+
 from pathlib import Path
 from typing import Any
 
@@ -7,6 +25,7 @@ from paddlex import create_pipeline
 _ocr_pipeline: Any | None = None
 
 
+#Create pipeline if not existed
 def get_ocr_pipeline():
     global _ocr_pipeline
     if _ocr_pipeline is None:
