@@ -1,0 +1,6 @@
+paddlex[ocr]
+paddlepaddle==3.1.1
+openai
+python-dotenv
+streamlit
+pandas
