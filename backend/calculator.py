@@ -1,3 +1,5 @@
+import pandas as pd
+
 def calculate_split(
         items : pd.DataFrame,
         assignments : dict[int, list[str]],
