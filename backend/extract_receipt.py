@@ -41,8 +41,8 @@ def extract_receipt(ocr_text: str) -> dict[str, Any]:
     if not ocr_text or not ocr_text.strip():
         return {
             "items": [],
-            "tax": 0.0,
-            "service": 0.0,
+            "tax": 0,
+            "service": 0,
             "total": 0.0,
         }
 
@@ -56,8 +56,8 @@ Rules:
 - Do not include table numbers, bill numbers, dates, times, headings, or other receipt metadata as items.
 - Each item must have a name, quantity, and price.
 - Price should be the price of that item.
-- Extract the tax amount if present.
-- Extract the service charge amount if present.
+- Extract the tax amount as an integer if present.(for example, "6% SST" or "SST 6%" -> 6. Do not include the "%")
+- Extract the service charge amount as an integer if present.(for example, "10%" -> 10. Do not include the "%")
 - If tax is not present, use 0.
 - If service charge is not present, use 0.
 - Extract the final total if present.
@@ -74,8 +74,8 @@ Use exactly this structure:
             "price": 0.00
         }}
     ],
-    "tax": 0.00,
-    "service": 0.00,
+    "tax": 0,
+    "service": 0,
     "total": 0.00
 }}
 
