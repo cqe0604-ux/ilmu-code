@@ -4,7 +4,7 @@ Split any Malaysian bill exactly — down to the last sen. Upload a receipt phot
 
 Mobile-first web app built with Next.js (App Router, TypeScript) + Tailwind CSS. Receipt extraction uses the ILMU Vision API (`ilmu-vision-v1.3`).
 
-> This replaces the original Python/Streamlit prototype (`app.py`, `backend/`, `requirements.txt`), which is kept for reference.
+> This replaces the original Python/Streamlit prototype, kept in [`legacy/`](legacy/) (`app.py`, `backend/`, `requirements.txt`, `test_code/`) for reference.
 
 ## Requirements
 
