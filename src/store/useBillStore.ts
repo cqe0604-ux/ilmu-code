@@ -1,0 +1,291 @@
+"use client";
+
+import { create } from "zustand";
+import {
+  Bill,
+  BillItem,
+  Participant,
+  anonymousName,
+  computeBillTotalCents,
+  newTempId,
+} from "@/lib/bill";
+import { parseAmountToCents } from "@/lib/money";
+
+export type WizardStep = "bill" | "people" | "assign" | "summary";
+
+interface BillStore {
+  step: WizardStep;
+  bill: Bill;
+  /** Explicit per-item participant lists (wins over item.split_all). */
+  assignments: Record<string, string[]>;
+  // wizard
+  goTo: (step: WizardStep) => void;
+  resetAll: () => void;
+  // bill step
+  setBillName: (name: string) => void;
+  setCurrency: (currency: string) => void;
+  setTaxFromInput: (input: string) => void;
+  setServiceFromInput: (input: string) => void;
+  setAdjustmentFromInput: (input: string) => void;
+  applyPercentToTax: (percent: number) => void;
+  applyPercentToService: (percent: number) => void;
+  setTaxInclusive: (value: boolean) => void;
+  addManualItem: (name: string, cents: number) => void;
+  updateItem: (id: string, patch: Partial<Pick<BillItem, "name" | "price_cents">>) => void;
+  removeItem: (id: string) => void;
+  replaceBillFromExtraction: (
+    data: { bill_name: string; currency: string; tax_cents: number; service_charge_cents: number; adjustment_cents: number; tax_inclusive: boolean },
+    items: Array<{ name: string; price_cents: number }>,
+  ) => void;
+  // people step
+  addParticipant: () => void;
+  renameParticipant: (id: string, name: string) => void;
+  removeParticipant: (id: string) => void;
+  // assign step
+  toggleParticipantForItem: (itemId: string, participantId: string) => void;
+  selectAllForItem: (itemId: string) => void;
+}
+
+function emptyBill(): Bill {
+  return {
+    id: newTempId("bill"),
+    owner_id: null,
+    name: "",
+    currency: "MYR",
+    tax_cents: 0,
+    service_charge_cents: 0,
+    adjustment_cents: 0,
+    tax_inclusive: true,
+    total_cents: 0,
+    items: [],
+    participants: [],
+    created_at: null,
+    updated_at: null,
+  };
+}
+
+export const useBillStore = create<BillStore>((set, get) => ({
+  step: "bill",
+  bill: emptyBill(),
+  assignments: {},
+
+  goTo: (step) => set({ step }),
+  resetAll: () => set({ step: "bill", bill: emptyBill(), assignments: {} }),
+
+  setBillName: (name) =>
+    set((s) => ({ bill: { ...s.bill, name } })),
+
+  setCurrency: (currency) =>
+    set((s) => ({ bill: { ...s.bill, currency } })),
+
+  setTaxFromInput: (input) =>
+    set((s) => ({
+      bill: refreshTotal({ ...s.bill, tax_cents: parseAmountToCents(input) ?? 0 }),
+    })),
+
+  setServiceFromInput: (input) =>
+    set((s) => ({
+      bill: refreshTotal({
+        ...s.bill,
+        service_charge_cents: parseAmountToCents(input) ?? 0,
+      }),
+    })),
+
+  setAdjustmentFromInput: (input) =>
+    set((s) => ({
+      bill: refreshTotal({
+        ...s.bill,
+        adjustment_cents: parseAmountToCents(input) ?? 0,
+      }),
+    })),
+
+  applyPercentToTax: (percent) =>
+    set((s) => ({
+      bill: refreshTotal({
+        ...s.bill,
+        tax_cents: Math.round((percent / 100) * itemsTotal(s.bill) ),
+      }),
+    })),
+
+  applyPercentToService: (percent) =>
+    set((s) => ({
+      bill: refreshTotal({
+        ...s.bill,
+        service_charge_cents: Math.round((percent / 100) * itemsTotal(s.bill)),
+      }),
+    })),
+
+  setTaxInclusive: (value) =>
+    set((s) => ({ bill: refreshTotal({ ...s.bill, tax_inclusive: value }) })),
+
+  addManualItem: (name, cents) =>
+    set((s) => ({
+      bill: refreshTotal({
+        ...s.bill,
+        items: [
+          ...s.bill.items,
+          {
+            id: newTempId("item"),
+            name,
+            price_cents: cents,
+            split_all: true,
+            sort_order: s.bill.items.length,
+          },
+        ],
+      }),
+    })),
+
+  updateItem: (id, patch) =>
+    set((s) => ({
+      bill: refreshTotal({
+        ...s.bill,
+        items: s.bill.items.map((item) =>
+          item.id === id ? { ...item, ...patch } : item,
+        ),
+      }),
+    })),
+
+  removeItem: (id) =>
+    set((s) => {
+      const assignments = { ...s.assignments };
+      delete assignments[id];
+      return {
+        assignments,
+        bill: refreshTotal({
+          ...s.bill,
+          items: s.bill.items
+            .filter((item) => item.id !== id)
+            .map((item, i) => ({ ...item, sort_order: i })),
+        }),
+      };
+    }),
+
+  replaceBillFromExtraction: (data, items) =>
+    set((s) => ({
+      bill: refreshTotal({
+        ...s.bill,
+        name: data.bill_name || s.bill.name,
+        currency: data.currency || "MYR",
+        tax_cents: data.tax_cents,
+        service_charge_cents: data.service_charge_cents,
+        adjustment_cents: data.adjustment_cents,
+        tax_inclusive: data.tax_inclusive,
+        items: items.map((item, i) => ({
+          id: newTempId("item"),
+          name: item.name,
+          price_cents: item.price_cents,
+          split_all: true,
+          sort_order: i,
+        })),
+        participants: s.bill.participants,
+      }),
+      assignments: {},
+    })),
+
+  addParticipant: () =>
+    set((s) => {
+      const index = s.bill.participants.length;
+      const participant: Participant = {
+        id: newTempId("p"),
+        display_name: anonymousName(index),
+        user_id: null,
+        is_claimed: false,
+        sort_order: index,
+      };
+      return {
+        bill: {
+          ...s.bill,
+          participants: [...s.bill.participants, participant],
+        },
+      };
+    }),
+
+  renameParticipant: (id, name) =>
+    set((s) => ({
+      bill: {
+        ...s.bill,
+        participants: s.bill.participants.map((p) =>
+          p.id === id ? { ...p, display_name: name } : p,
+        ),
+      },
+    })),
+
+  removeParticipant: (id) =>
+    set((s) => {
+      const assignments: Record<string, string[]> = {};
+      for (const [itemId, ids] of Object.entries(s.assignments)) {
+        const next = ids.filter((pid) => pid !== id);
+        assignments[itemId] = next;
+      }
+      return {
+        assignments,
+        bill: {
+          ...s.bill,
+          participants: s.bill.participants
+            .filter((p) => p.id !== id)
+            .map((p, i) => ({ ...p, sort_order: i })),
+        },
+      };
+    }),
+
+  toggleParticipantForItem: (itemId, participantId) =>
+    set((s) => {
+      const current = s.assignments[itemId];
+      const participantIds = s.bill.participants.map((p) => p.id);
+      // split_all is represented by absence of an explicit entry or a full list.
+      const base =
+        current === undefined
+          ? participantIds
+          : current;
+      const next = base.includes(participantId)
+        ? base.filter((id) => id !== participantId)
+        : [...base, participantId];
+      const isAll = next.length === participantIds.length;
+      const assignments = { ...s.assignments };
+      if (isAll && current === undefined) {
+        // stay implicit split_all
+      } else if (isAll) {
+        delete assignments[itemId];
+      } else {
+        assignments[itemId] = next;
+      }
+      return { assignments };
+    }),
+
+  selectAllForItem: (itemId) =>
+    set((s) => {
+      const assignments = { ...s.assignments };
+      delete assignments[itemId];
+      return {
+        assignments,
+        bill: {
+          ...s.bill,
+          items: s.bill.items.map((item) =>
+            item.id === itemId ? { ...item, split_all: true } : item,
+          ),
+        },
+      };
+    }),
+}));
+
+function itemsTotal(bill: Bill): number {
+  return bill.items.reduce((sum, item) => sum + item.price_cents, 0);
+}
+
+function refreshTotal(bill: Bill): Bill {
+  return { ...bill, total_cents: computeBillTotalCents(bill) };
+}
+
+/** True when every item has at least one assigned participant. */
+export function allItemsAssigned(
+  items: BillItem[],
+  assignments: Record<string, string[]>,
+  participantCount: number,
+): boolean {
+  if (participantCount === 0) return false;
+  return items.every((item) => {
+    const explicit = assignments[item.id];
+    if (explicit) return explicit.length > 0;
+    return item.split_all;
+  });
+}
