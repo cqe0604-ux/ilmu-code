@@ -1,17 +1,78 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useBillStore } from "@/store/useBillStore";
 import { splitBill } from "@/lib/split";
 import { formatCents } from "@/lib/money";
+import { usePersistGuestBill } from "@/components/usePersistGuestBill";
+import { createClient } from "@/lib/supabase/client";
+import type { User } from "@supabase/supabase-js";
+
+type SaveState =
+  | { kind: "idle" }
+  | { kind: "saving" }
+  | { kind: "saved"; billId: string }
+  | { kind: "error"; message: string };
 
 export default function SummaryStep() {
   const bill = useBillStore((s) => s.bill);
   const assignments = useBillStore((s) => s.assignments);
   const resetAll = useBillStore((s) => s.resetAll);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [user, setUser] = useState<User | null>(null);
+  const [authReady, setAuthReady] = useState(false);
+  const [save, setSave] = useState<SaveState>({ kind: "idle" });
+
+  usePersistGuestBill();
+
+  useEffect(() => {
+    const supabase = createClient();
+    supabase.auth.getUser().then(({ data }) => {
+      setUser(data.user);
+      setAuthReady(true);
+    });
+  }, []);
 
   const result = useMemo(() => splitBill(bill, assignments), [bill, assignments]);
+
+  async function saveBill() {
+    setSave({ kind: "saving" });
+    try {
+      const res = await fetch("/api/bills", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: bill.name,
+          currency: bill.currency,
+          tax_cents: bill.tax_cents,
+          service_charge_cents: bill.service_charge_cents,
+          adjustment_cents: bill.adjustment_cents,
+          tax_inclusive: bill.tax_inclusive,
+          total_cents: bill.total_cents,
+          items: bill.items.map((i) => ({
+            id: i.id,
+            name: i.name,
+            price_cents: i.price_cents,
+            split_all: i.split_all,
+            sort_order: i.sort_order,
+          })),
+          participants: bill.participants.map((p) => ({
+            id: p.id,
+            display_name: p.display_name,
+            sort_order: p.sort_order,
+          })),
+          assignments,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setSave({ kind: "error", message: data.error ?? "Save failed." });
+        return;
+      }
+      setSave({ kind: "saved", billId: data.billId });
+    } catch {
+      setSave({ kind: "error", message: "Network error while saving." });
+    }
+  }
 
   return (
     <div className="flex flex-col gap-4">
@@ -68,19 +129,67 @@ export default function SummaryStep() {
         )}
       </section>
 
-      <button
-        onClick={() => setNotice("Saving bills is coming in the next update.")}
-        className="rounded-lg bg-emerald-600 px-4 py-3 text-sm font-semibold text-white"
-      >
-        Sign in to save &amp; share
-      </button>
-      <button
-        onClick={resetAll}
-        className="rounded-lg border border-slate-300 px-4 py-3 text-sm font-medium text-slate-600"
-      >
-        Finish &amp; start a new bill
-      </button>
-      {notice && <p className="text-center text-xs text-slate-500">{notice}</p>}
+      {save.kind === "saved" ? (
+        <div className="flex flex-col gap-2">
+          <p className="rounded-lg bg-emerald-50 p-3 text-sm text-emerald-700">
+            ✓ Bill saved. You can find it under{" "}
+            <a href="/history" className="font-semibold underline">
+              My bills
+            </a>{" "}
+            for 7 days.
+          </p>
+          <button
+            onClick={resetAll}
+            className="rounded-lg border border-slate-300 px-4 py-3 text-sm font-medium text-slate-600"
+          >
+            Start a new bill
+          </button>
+        </div>
+      ) : !authReady ? (
+        <button
+          disabled
+          className="rounded-lg bg-emerald-600 px-4 py-3 text-sm font-semibold text-white opacity-60"
+        >
+          …
+        </button>
+      ) : user ? (
+        <div className="flex flex-col gap-2">
+          <button
+            onClick={saveBill}
+            disabled={save.kind === "saving"}
+            className="rounded-lg bg-emerald-600 px-4 py-3 text-sm font-semibold text-white disabled:opacity-50"
+          >
+            {save.kind === "saving" ? "Saving…" : "Save bill"}
+          </button>
+          {save.kind === "error" && (
+            <p className="text-xs text-red-600">{save.message}</p>
+          )}
+          <button
+            onClick={resetAll}
+            className="rounded-lg border border-slate-300 px-4 py-3 text-sm font-medium text-slate-600"
+          >
+            Finish without saving
+          </button>
+        </div>
+      ) : (
+        <div className="flex flex-col gap-2">
+          <a
+            href={`/auth/signin?next=${encodeURIComponent("/")}`}
+            className="rounded-lg bg-emerald-600 px-4 py-3 text-center text-sm font-semibold text-white"
+          >
+            Sign in to save &amp; share
+          </a>
+          <p className="text-center text-xs text-slate-400">
+            Your bill stays here while you sign in.
+          </p>
+          <button
+            onClick={resetAll}
+            className="rounded-lg border border-slate-300 px-4 py-3 text-sm font-medium text-slate-600"
+          >
+            Finish &amp; start a new bill
+          </button>
+        </div>
+      )}
     </div>
   );
 }

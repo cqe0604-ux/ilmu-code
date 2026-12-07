@@ -17,11 +17,26 @@ Mobile-first web app built with Next.js (App Router, TypeScript) + Tailwind CSS.
 # 1. Install dependencies
 npm install
 
-# 2. Configure the API key
+# 2. Configure the API keys
 cp .env.example .env
-# then edit .env and set ILMU_API_KEY=<your key>
+# then edit .env and set:
+#   ILMU_API_KEY                 — receipt extraction (https://api.ilmu.ai/v1)
+#   NEXT_PUBLIC_SUPABASE_URL     — Supabase Project Settings → API
+#   NEXT_PUBLIC_SUPABASE_ANON_KEY
+#   SUPABASE_SERVICE_ROLE_KEY
+#   DATABASE_URL                 — Supabase Settings → Database → URI
+#   CRON_SECRET                  — any random string (protects the cleanup job)
 
-# 3. Run the dev server
+# 3. Apply the database schema
+#    Open Supabase → SQL Editor → New query, paste supabase/migrations/0001_init.sql, Run.
+
+# 4. Enable auth providers
+#    Auth → Providers: Email (on by default). For Google OAuth, create an
+#    OAuth client at console.cloud.google.com and set the authorized redirect
+#    URI to https://<project>.supabase.co/auth/v1/callback, then paste the
+#    client ID/secret into the Google provider settings.
+
+# 5. Run the dev server
 npm run dev
 ```
 
@@ -74,4 +89,13 @@ src/
 - Malaysian receipts are usually **tax-inclusive** (e.g. SST @ 6% printed at the bottom is already inside item prices). The app detects this and avoids double-adding tax.
 - If the computed total doesn't match the printed total, the review screen shows a mismatch warning — extraction is AI output and always editable.
 - The extraction route sets `maxDuration = 120` (ILMU Vision took ~65s on an unresized receipt during testing). Note that Vercel **Hobby** caps serverless functions at 60s, so use Vercel Pro or a Node server for deployment.
-- Roadmap: Phase 2 adds Supabase + Drizzle (auth, saving, 7-day history), Phase 3 adds share-link collaboration, Phase 4 adds trip mode.
+- Roadmap: ~~Phase 2~~ Supabase + Drizzle (auth, saving, 7-day history) — done; Phase 3 adds share-link collaboration, Phase 4 adds trip mode.
+
+## Phase 2 notes (Supabase + Drizzle)
+
+- **Schema:** `supabase/migrations/0001_init.sql` — apply once in the Supabase SQL editor. A trigger auto-creates a `users` profile row for every new auth user; RLS policies restrict everything to the bill owner.
+- **Auth:** Email/password + Google OAuth via Supabase Auth. `/auth/signin` (supports `?next=`), `/auth/callback` exchanges the OAuth code, `/auth/signout` logs out. `src/middleware.ts` refreshes sessions on every request.
+- **Saving:** the wizard's bill shape is POSTed as-is to `POST /api/bills`, which maps temp ids to DB rows in one transaction and sets `expires_at = now() + 7 days`. The guest bill survives the sign-in redirect via sessionStorage.
+- **History:** `/history` splits bills into *Active* (expires in 7 days) and *Archived/Settled* (permanent). Actions: mark settled, archive (clears `expires_at`), delete.
+- **Cleanup:** `GET /api/cron/cleanup` (Bearer `CRON_SECRET`) deletes expired unsettled bills; `vercel.json` schedules it daily at 03:00 UTC.
+- **DB access:** Drizzle (`src/db/schema.ts`) over `DATABASE_URL`. Note: if your network resolves `db.<ref>.supabase.co` to IPv6-only, use the Supabase **pooler** connection string (Settings → Database → Connection pooling) in `DATABASE_URL`.

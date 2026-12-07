@@ -21,6 +21,8 @@ interface BillStore {
   // wizard
   goTo: (step: WizardStep) => void;
   resetAll: () => void;
+  /** Replace the whole wizard state (used to restore an in-flight guest bill). */
+  restoreBill: (bill: Bill, assignments: Record<string, string[]>, step: WizardStep) => void;
   // bill step
   setBillName: (name: string) => void;
   setCurrency: (currency: string) => void;
@@ -71,6 +73,8 @@ export const useBillStore = create<BillStore>((set, get) => ({
 
   goTo: (step) => set({ step }),
   resetAll: () => set({ step: "bill", bill: emptyBill(), assignments: {} }),
+  restoreBill: (bill, assignments, step) =>
+    set({ bill, assignments, step }),
 
   setBillName: (name) =>
     set((s) => ({ bill: { ...s.bill, name } })),
