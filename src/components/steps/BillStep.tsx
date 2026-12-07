@@ -19,6 +19,9 @@ export default function BillStep() {
   const [newItemName, setNewItemName] = useState("");
   const [newItemPrice, setNewItemPrice] = useState("");
   const [mismatch, setMismatch] = useState<string | null>(null);
+  /** Pre-filled from receipt extraction; user-editable. */
+  const [servicePercent, setServicePercent] = useState("");
+  const [customTaxPercent, setCustomTaxPercent] = useState("");
 
   async function handleFile(file: File) {
     setUpload({ kind: "uploading" });
@@ -39,6 +42,9 @@ export default function BillStep() {
       store.replaceBillFromExtraction(data, data.items);
       store.setTaxInclusive(data.tax_inclusive);
       setMismatch(data.mismatch ?? null);
+      setServicePercent(
+        data.service_charge_percent != null ? String(data.service_charge_percent) : "",
+      );
       setUpload({ kind: "idle" });
     } catch (err) {
       setUpload({
@@ -206,18 +212,22 @@ export default function BillStep() {
           label="SST"
           cents={bill.tax_cents}
           disabled={bill.tax_inclusive}
-          onInput={store.setTaxFromInput}
+          fixedAmount
           percents={[6]}
           allowCustomPercent={false}
           onPercent={(p) => store.applyPercentToTax(p)}
+          activePercent={activePercent(bill.tax_cents, [6])}
+          onClear={bill.tax_cents !== 0 ? () => store.setTaxFromInput("0") : undefined}
         />
         <ChargeRow
           label="Service charge"
           cents={bill.service_charge_cents}
           onInput={store.setServiceFromInput}
-          percents={[10]}
           allowCustomPercent
+          customPercentValue={servicePercent}
+          onCustomPercentChange={setServicePercent}
           onPercent={(p) => store.applyPercentToService(p)}
+          customPercentActive={bill.service_charge_cents !== 0}
         />
         <ChargeRow
           label="Rounding / discount"
@@ -247,44 +257,79 @@ function ChargeRow({
   cents,
   disabled,
   onInput,
+  fixedAmount,
   percents,
   allowCustomPercent,
   onPercent,
+  activePercent,
+  customPercentActive,
+  customPercentValue,
+  onCustomPercentChange,
+  onClear,
 }: {
   label: string;
   cents: number;
   disabled?: boolean;
-  onInput: (value: string) => void;
+  /** Omit to make the amount read-only (percent-driven rows like SST). */
+  onInput?: (value: string) => void;
+  /** When true the amount input is replaced by a read-only display. */
+  fixedAmount?: boolean;
   percents?: number[];
   allowCustomPercent?: boolean;
   onPercent?: (percent: number) => void;
+  /** The preset percent currently reflected by `cents`, if any. */
+  activePercent?: number;
+  /** True when a custom (non-preset) percentage is currently applied. */
+  customPercentActive?: boolean;
+  /** Controlled value for the custom percent input (optional). */
+  customPercentValue?: string;
+  onCustomPercentChange?: (value: string) => void;
+  /** Show a clear/remove action when the charge is non-zero. */
+  onClear?: () => void;
 }) {
+  const [fallbackPercent, setFallbackPercent] = useState("");
+  const customPercent = customPercentValue ?? fallbackPercent;
+  const setCustomPercent = onCustomPercentChange ?? setFallbackPercent;
   const [text, setText] = useState<string | null>(null);
-  const [customPercent, setCustomPercent] = useState("");
+  const editableAmount = !fixedAmount && onInput !== undefined && !disabled;
 
   function applyCustomPercent() {
     const p = parseFloat(customPercent);
     if (Number.isFinite(p) && onPercent) onPercent(p);
   }
 
+  const buttonBase =
+    "rounded-lg border px-2.5 py-1.5 text-xs font-medium shadow-sm transition disabled:pointer-events-none disabled:opacity-40";
+  const buttonIdle =
+    "border-slate-300 bg-white text-slate-700 hover:border-emerald-400 hover:bg-emerald-50 hover:text-emerald-700 active:bg-emerald-100";
+  const buttonActive =
+    "border-emerald-500 bg-emerald-500 text-white hover:bg-emerald-600 active:bg-emerald-700";
+
   return (
     <div className={`mt-3 flex items-center gap-2 ${disabled ? "opacity-60" : ""}`}>
       <span className="flex-1 text-sm text-slate-600">
         {label}
         {disabled && <span className="ml-1 text-xs text-slate-400">(in item prices)</span>}
+        {customPercentActive && !disabled && (
+          <span className="ml-1 text-xs text-emerald-600 font-medium">(custom %)</span>
+        )}
       </span>
-      {percents?.map((p) => (
-        <button
-          key={p}
-          type="button"
-          disabled={disabled || !onPercent}
-          onClick={() => onPercent?.(p)}
-          title={`Fill ${label.toLowerCase()} as ${p}% of the item subtotal`}
-          className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 shadow-sm transition hover:border-emerald-400 hover:bg-emerald-50 hover:text-emerald-700 active:bg-emerald-100 disabled:pointer-events-none disabled:opacity-40"
-        >
-          {p}%
-        </button>
-      ))}
+      {percents?.map((p) => {
+        const isActive = !disabled && activePercent === p && cents !== 0;
+        return (
+          <button
+            key={p}
+            type="button"
+            disabled={disabled || !onPercent}
+            onClick={() => onPercent?.(p)}
+            title={`Fill ${label.toLowerCase()} as ${p}% of the item subtotal`}
+            aria-pressed={isActive}
+            className={`${buttonBase} ${isActive ? buttonActive : buttonIdle}`}
+          >
+            {p}%
+          </button>
+        );
+      })}
       {allowCustomPercent && onPercent && !disabled && (
         <span className="flex items-center gap-1.5">
           <input
@@ -302,27 +347,64 @@ function ChargeRow({
             type="button"
             onClick={applyCustomPercent}
             title="Apply this percentage of the item subtotal"
-            className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 shadow-sm transition hover:border-emerald-400 hover:bg-emerald-50 hover:text-emerald-700 active:bg-emerald-100"
+            className={`${buttonBase} ${
+              customPercentActive ? buttonActive : buttonIdle
+            }`}
           >
             Apply %
           </button>
         </span>
       )}
-      <input
-        value={text ?? formatCents(cents)}
-        disabled={disabled}
-        onFocus={() => setText(formatCents(cents))}
-        onChange={(e) => {
-          setText(e.target.value);
-          onInput(e.target.value);
-        }}
-        onBlur={() => setText(null)}
-        inputMode="decimal"
-        aria-label={`${label} amount`}
-        className={`w-24 rounded-lg border border-slate-300 px-3 py-2 text-right text-sm ${
-          disabled ? "cursor-not-allowed bg-slate-100" : "bg-white"
-        }`}
-      />
+      {editableAmount ? (
+        <input
+          value={text ?? formatCents(cents)}
+          onFocus={() => setText(formatCents(cents))}
+          onChange={(e) => {
+            setText(e.target.value);
+            onInput?.(e.target.value);
+          }}
+          onBlur={() => setText(null)}
+          inputMode="decimal"
+          aria-label={`${label} amount`}
+          className="w-24 rounded-lg border border-slate-300 bg-white px-3 py-2 text-right text-sm"
+        />
+      ) : (
+        <span
+          aria-label={`${label} amount`}
+          className="w-24 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-right text-sm text-slate-600"
+        >
+          {formatCents(cents)}
+        </span>
+      )}
+      {onClear && !disabled && (
+        <button
+          type="button"
+          onClick={onClear}
+          aria-label={`Remove ${label}`}
+          title={`Remove ${label.toLowerCase()}`}
+          className="text-slate-400 transition hover:text-red-500"
+        >
+          ✕
+        </button>
+      )}
     </div>
   );
+}
+
+/**
+ * Determine which preset percent (if any) the stored sen amount corresponds
+ * to. The store rounds percent * item subtotal to the nearest sen, so we
+ * recompute each candidate and compare.
+ */
+function activePercent(cents: number, percents: number[]): number | undefined {
+  if (cents === 0) return undefined;
+  const subtotal = useBillStore.getState().bill.items.reduce(
+    (sum, item) => sum + item.price_cents,
+    0,
+  );
+  if (subtotal <= 0) return undefined;
+  for (const p of percents) {
+    if (Math.round((p / 100) * subtotal) === cents) return p;
+  }
+  return undefined;
 }

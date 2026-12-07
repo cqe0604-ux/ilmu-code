@@ -15,6 +15,7 @@ export const extractionSchema = z.object({
     .default([]),
   tax_amount: z.number().default(0),
   service_charge_amount: z.number().default(0),
+  service_charge_percent: z.number().nullable().default(null),
   rounding_or_discount: z.number().default(0),
   tax_inclusive: z.boolean().default(true),
   total: z.number().default(0),
@@ -148,6 +149,8 @@ export function normalizeRawExtraction(raw: unknown): unknown {
     tax_amount: taxAmount ?? 0,
     service_charge_amount:
       pickNumber(obj, ["service_charge_amount", "service_charge", "service"]) ?? 0,
+    service_charge_percent:
+      pickNumber(obj, ["service_charge_percent", "service_charge_rate", "service_percent"]) ?? null,
     rounding_or_discount:
       pickNumber(totalsBlock, ["rounding", "rounding_or_discount", "discount", "adjustment"]) ??
       pickNumber(obj, ["rounding_or_discount", "rounding", "discount", "adjustment"]) ??
@@ -169,6 +172,7 @@ Return ONLY a JSON object with exactly this shape:
   ],
   "tax_amount": number,           // printed tax (e.g. SST) as an amount
   "service_charge_amount": number,// printed service charge as an amount
+  "service_charge_percent": number,// printed service charge rate (e.g. 10), or 0 if not shown
   "rounding_or_discount": number, // rounding +/- or discount (negative if discount)
   "tax_inclusive": boolean,       // true if item prices ALREADY include tax
   "total": number                 // final printed total
@@ -192,6 +196,8 @@ export interface ProcessedExtraction {
   items: Array<{ name: string; price_cents: number }>;
   tax_cents: number;
   service_charge_cents: number;
+  /** Detected service charge rate in percent, when the receipt shows one. */
+  service_charge_percent: number | null;
   adjustment_cents: number;
   tax_inclusive: boolean;
   total_cents: number;
@@ -248,6 +254,25 @@ export function processExtraction(
   const adjustmentCents = CENTS(result.rounding_or_discount);
   const totalCents = CENTS(result.total);
 
+  // Detect the printed service charge rate (e.g. "Service Charge 10%") so the
+  // UI can pre-fill its custom percentage box.
+  let servicePercent: number | null = null;
+  const printedServicePercent = pickNumber(
+    result as unknown as Record<string, unknown>,
+    ["service_charge_percent", "service_charge_rate", "service_percent"],
+  );
+  if (printedServicePercent !== undefined && printedServicePercent > 0) {
+    servicePercent = printedServicePercent;
+  } else if (
+    serviceCents > 0 &&
+    itemsSumCents > 0 &&
+    Math.round((serviceCents / itemsSumCents) * 100) ===
+      (serviceCents * 100) / itemsSumCents
+  ) {
+    // No printed rate: infer it only when it's an exact whole percent.
+    servicePercent = (serviceCents * 100) / itemsSumCents;
+  }
+
   // Tax-inclusive + items already reconcile: the printed tax is informational,
   // do not double-add it.
   let taxCentsFinal = taxCents;
@@ -272,6 +297,7 @@ export function processExtraction(
     items,
     tax_cents: taxCentsFinal,
     service_charge_cents: serviceCents,
+    service_charge_percent: servicePercent,
     adjustment_cents: adjustmentCents,
     tax_inclusive: result.tax_inclusive,
     total_cents: totalCents,
