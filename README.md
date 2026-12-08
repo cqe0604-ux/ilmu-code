@@ -88,8 +88,9 @@ src/
 
 - Malaysian receipts are usually **tax-inclusive** (e.g. SST @ 6% printed at the bottom is already inside item prices). The app detects this and avoids double-adding tax.
 - If the computed total doesn't match the printed total, the review screen shows a mismatch warning — extraction is AI output and always editable.
+- **Transaction records, not just receipts:** the same upload accepts TNG e-wallet, banking, and card payment screenshots. The AI classifies the image first — itemized receipts go through the normal item extraction; payment confirmations become a single-item bill with the merchant pre-filled as the name (user reviews and renames); anything unrecognized (balance screens, statements) triggers a neutral "add items manually" hint. Screenshots with account balances/card digits are not something we want uploaded — the UI says to crop them first.
 - The extraction route sets `maxDuration = 120` (ILMU Vision took ~65s on an unresized receipt during testing). Note that Vercel **Hobby** caps serverless functions at 60s, so use Vercel Pro or a Node server for deployment.
-- Roadmap: Phases 1–3.5 done (guest wizard, auth + saving + history, share-link collaboration, draft-invite + owner editor + overflow cap). **Phase 4 (trip mode) is next.** See `SESSION_NOTES.md` for a full handoff summary.
+- Roadmap: Phases 1–4 done (guest wizard, auth + saving + history, share-link collaboration, draft-invite + owner editor + overflow cap, trip mode). See `SESSION_NOTES.md` for a full handoff summary.
 
 ## Phase notes
 
@@ -115,6 +116,11 @@ src/
 - **Overflow cap:** when all participant slots are claimed, extra visitors get a read-only view ("all N slots taken — ask the owner to add you"); the owner adds slots in one tap from the assignment editor.
 - **Removal:** if the owner removes a participant, that visitor sees "You've been removed from this bill" on their next poll and drops to read-only (they can re-claim if a slot is re-added).
 
-### Phase 4 — Trip mode ⬜ (next)
+### Phase 4 — Trip mode ✅
 
-`trips` containing multiple `bills`, each bill with a `payer_participant_id`, running balances per currency, optional manual settlement exchange rate at trip end (no live FX API). See `SESSION_NOTES.md` for the full handoff summary and design considerations.
+- **Model:** trips are signed-in only. Create a trip (`/trips`) with a member roster (friends, add/rename/remove anytime; removal blocked while they're a payer or on a bill). Each bill can opt into a trip via the wizard's Trip selector and must pick a payer from the roster; its participants are anchored to roster members (`participants.trip_member_id`) so identity is exact across bills. Trip bills are excluded from `/history` — they live on the trip page.
+- **Balances:** the trip page (`/trips/[id]`) reconstructs every bill with `splitBill`, credits the payer the bill total and charges each participant their share → per-member, per-currency net balances (positive = is owed).
+- **Settlement:** manual exchange rates only (no live FX). Preview folds all currencies into the trip's base currency and computes minimal who-pays-whom transfers (`src/lib/settle.ts`, greedy largest-debtor↔largest-creditor, integer sen throughout). "Settle trip" persists the rates and locks the trip; "Reopen" clears them.
+- **Sharing & collaboration:** the trip page's "Invite friends" card creates a share link (`/t/<token>`) with two audiences: anyone can view the trip read-only; friends who **sign in** claim one of the trip's roster slots to join. The owner sets how many slots at creation (placeholder "Member 2..N", owner auto-claims slot 1) and manages roles — per-member "collaborator" or "view only", plus a global collaboration switch. Collaborators (switch on + role) can add bills from inside the trip (`/trips/[id]/new` — participants are roster checkboxes, payer defaults to self) and edit assignments on any trip bill. Roster structure, roles, settlement, and the share link stay owner-only. One slot per user per trip.
+- **Expiry:** trip bills expire after **6 months** (trips run long); normal bills keep the 7-day cycle. Archive clears the expiry either way.
+- **Schema:** `supabase/migrations/0003_trips.sql` + `0004_trips_collab.sql` (applied). Adds `trips`, `trip_members` (role + claimed-user unique index), `bills.trip_id`/`payer_member_id`, `participants.trip_member_id` + owner-scoped RLS.

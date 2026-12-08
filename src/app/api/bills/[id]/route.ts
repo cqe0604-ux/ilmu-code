@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { and, eq } from "drizzle-orm";
 import { createClient } from "@/lib/supabase/server";
 import { getDb } from "@/db";
-import { bills, billItems, itemAssignments, participants } from "@/db/schema";
+import { bills, billItems, itemAssignments, participants, tripMembers } from "@/db/schema";
 import { saveBillSchema } from "@/lib/saveBillSchema";
 
 /**
@@ -64,6 +64,8 @@ export async function PUT(
       id: bills.id,
       assignmentsVersion: bills.assignmentsVersion,
       status: bills.status,
+      tripId: bills.tripId,
+      payerMemberId: bills.payerMemberId,
     })
     .from(bills)
     .where(and(eq(bills.id, id), eq(bills.ownerId, user.id)))
@@ -80,6 +82,40 @@ export async function PUT(
     .from(participants)
     .where(eq(participants.billId, id));
   const existingIds = new Set(existingPeople.map((p) => p.id));
+
+  // Trip mode: allow the payer to change, and sync participant→member anchors.
+  let payerMemberId = existing.payerMemberId;
+  if (existing.tripId) {
+    if (data.payer_member_id) {
+      const [payer] = await db
+        .select({ id: tripMembers.id })
+        .from(tripMembers)
+        .where(
+          and(
+            eq(tripMembers.id, data.payer_member_id),
+            eq(tripMembers.tripId, existing.tripId),
+          ),
+        )
+        .limit(1);
+      if (!payer) {
+        return NextResponse.json(
+          { error: "Payer is not a member of this trip." },
+          { status: 400 },
+        );
+      }
+      payerMemberId = payer.id;
+    }
+    const memberMap = data.participant_trip_members ?? {};
+    for (const p of data.participants) {
+      const memberId = memberMap[p.id];
+      if (memberId && existingIds.has(p.id)) {
+        await db
+          .update(participants)
+          .set({ tripMemberId: memberId })
+          .where(eq(participants.id, p.id));
+      }
+    }
+  }
   // A temp id never collides with a uuid; treat unknown payload ids as new.
   const payloadServerIds = data.participants.filter((p) => existingIds.has(p.id));
   const hasTempParticipants = data.participants.some(
@@ -107,6 +143,7 @@ export async function PUT(
             existing.status === "draft" && data.status === "unsettled"
               ? "unsettled"
               : existing.status,
+          payerMemberId,
         })
         .where(eq(bills.id, id));
 

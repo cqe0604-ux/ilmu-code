@@ -23,6 +23,17 @@ export const extractionSchema = z.object({
 
 export type ExtractionResult = z.infer<typeof extractionSchema>;
 
+/** Canonical shape for a transaction-record extraction (TNG/bank/card). */
+export const transactionSchema = z.object({
+  bill_name: z.string().max(200).default(""),
+  amount_cents: z.number().int(),
+  currency: z.string().length(3).default("MYR"),
+  /** ISO date string when shown on the record, else null. */
+  date: z.string().nullable().default(null),
+});
+
+export type TransactionExtraction = z.infer<typeof transactionSchema>;
+
 const pickNumber = (obj: Record<string, unknown>, keys: string[]): number | undefined => {
   for (const k of keys) {
     const v = obj[k];
@@ -161,7 +172,7 @@ export function normalizeRawExtraction(raw: unknown): unknown {
   };
 }
 
-const EXTRACTION_PROMPT = `You are a receipt extraction engine. Extract structured data from this receipt image.
+const EXTRACTION_PROMPT_BODY = `You are a receipt extraction engine. Extract structured data from this receipt image.
 
 Return ONLY a JSON object with exactly this shape:
 {
@@ -188,7 +199,114 @@ Rules:
 - quantity is the number of units of that item; unit_price is per unit;
   line_total = quantity * unit_price (or the printed amount for that line).`;
 
+/**
+ * Classify the image and extract accordingly in one call. Transaction
+ * records (TNG/bank/card payment confirmations) have no itemized lines —
+ * only a counterparty and a paid amount.
+ */
+const EXTRACTION_PROMPT = `${EXTRACTION_PROMPT_BODY}
+
+First, classify the image:
+- "receipt": an itemized receipt or invoice (restaurant bill, hotel folio,
+  store receipt with line items and a printed total).
+- "transaction": a payment confirmation / transaction record from an e-wallet,
+  banking or card app (e.g. TNG e-wallet "Payment successful", GrabPay receipt
+  screen, bank transfer confirmation). No itemized lines, just who was paid
+  and how much.
+- "unknown": anything else (account balance screens, statements, unrelated
+  images). When unsure, prefer "unknown".
+
+Return ONLY a JSON object:
+{"type": "receipt", ...receipt fields as specified below}
+{"type": "transaction", "merchant": string, "amount": number, "currency": string, "date": string|null}
+{"type": "unknown"}
+
+For "transaction":
+- merchant: the counterparty shown in the app (e.g. "Grab", "TNG - Petron",
+  "ShopeePay - Mamak"): the payment recipient, NOT the user's own name.
+- amount: the single paid amount as a plain number (no symbols/separators).
+  Use the "amount paid"/"total" figure, never a balance.
+- date: the transaction date as ISO "YYYY-MM-DD" when shown, else null.
+- IGNORE balances, account numbers, card digits and phone numbers.
+- If no clear payment amount is visible, return {"type": "unknown"}.`;
+
 const CENTS = (v: number) => Math.round(v * 100);
+
+/**
+ * Map an arbitrary transaction-record JSON (ILMU returns varying key shapes)
+ * into the canonical transactionSchema shape.
+ */
+export function normalizeTransactionExtraction(raw: unknown): unknown {
+  if (typeof raw !== "object" || raw === null) return raw;
+  const obj = raw as Record<string, unknown>;
+
+  // Nested blocks seen from ILMU variants: transaction_details / payment / data.
+  const nested = nestedBlock(obj, [
+    "transaction_details",
+    "transaction",
+    "payment",
+    "payment_details",
+    "data",
+  ]);
+
+  const billName =
+    pickString(obj, ["merchant", "merchant_name", "recipient", "payee", "to", "name"]) ??
+    pickString(nested, ["merchant", "merchant_name", "recipient", "payee", "to", "name"]) ??
+    "";
+
+  // Prefer the explicit paid amount over totals that could be balances.
+  const amount =
+    pickNumber(obj, ["amount", "amount_paid", "paid_amount", "total", "payment_amount"]) ??
+    pickNumber(nested, ["amount", "amount_paid", "paid_amount", "total", "payment_amount"]) ??
+    0;
+
+  // String amounts may carry symbols/separators: "RM 32.50", "1,234.00".
+  const amountRaw =
+    pickString(obj, ["amount", "amount_paid", "paid_amount", "total", "payment_amount"]) ??
+    pickString(nested, ["amount", "amount_paid", "paid_amount", "total", "payment_amount"]);
+  const amountFromStr = amountRaw
+    ? Number(amountRaw.replace(/[^0-9.\-]/g, ""))
+    : NaN;
+
+  const currency =
+    (
+      pickString(obj, ["currency"]) ??
+      pickString(nested, ["currency"]) ??
+      ""
+    ).toUpperCase() || "MYR";
+
+  // Normalize dates conservatively: only trust ISO (YYYY-MM-DD, optionally
+  // with time) and textual month names. Ambiguous numeric formats like
+  // DD/MM/YYYY are rejected — guessing day/month order risks wrong dates.
+  const dateRaw =
+    pickString(obj, ["date", "transaction_date", "timestamp", "datetime", "time"]) ??
+    pickString(nested, ["date", "transaction_date", "timestamp", "datetime", "time"]) ??
+    null;
+  let date: string | null = null;
+  if (dateRaw) {
+    const isoMatch = /(\d{4})-(\d{2})-(\d{2})/.exec(dateRaw);
+    const textualMatch =
+      /([A-Za-z]{3,9})\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4})/.exec(dateRaw) ??
+      /(\d{1,2})(?:st|nd|rd|th)?\s+([A-Za-z]{3,9}),?\s+(\d{4})/.exec(dateRaw);
+    if (isoMatch) {
+      date = `${isoMatch[1]}-${isoMatch[2]}-${isoMatch[3]}`;
+    } else if (textualMatch) {
+      // Parse with the matched pieces via UTC to avoid timezone shifts.
+      const parsed = new Date(`${textualMatch[0]} UTC`);
+      if (!Number.isNaN(parsed.getTime())) {
+        // Rebuild from the UTC parts the browser parsed.
+        date = parsed.toISOString().slice(0, 10);
+      }
+    }
+  }
+
+  return {
+    bill_name: billName,
+    amount_cents: Number.isFinite(amountFromStr) && amountRaw ? CENTS(amountFromStr) : CENTS(amount),
+    currency,
+    date,
+  };
+}
 
 export interface ProcessedExtraction {
   bill_name: string;

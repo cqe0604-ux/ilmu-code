@@ -1,5 +1,6 @@
 import Wizard from "@/components/Wizard";
 import AccountBar from "@/components/AccountBar";
+import TopNav from "@/components/TopNav";
 
 export default function Home() {
   return (
@@ -9,7 +10,8 @@ export default function Home() {
       <p className="mt-1 text-sm text-slate-500">
         Split any bill exactly — down to the last sen.
       </p>
-      <div className="mt-4 flex justify-end">
+      <div className="mt-4 flex items-center justify-between">
+        <TopNav />
         <AccountBar variant="actions" />
       </div>
       <Wizard />

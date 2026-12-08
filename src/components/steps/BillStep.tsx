@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useBillStore } from "@/store/useBillStore";
 import { resizeImageForUpload } from "@/lib/resizeImage";
 import { CURRENCIES } from "@/lib/currencies";
@@ -19,6 +19,10 @@ export default function BillStep() {
   const [newItemName, setNewItemName] = useState("");
   const [newItemPrice, setNewItemPrice] = useState("");
   const [mismatch, setMismatch] = useState<string | null>(null);
+  /** Transaction-record notice (single-item bill created from a screenshot). */
+  const [txnNotice, setTxnNotice] = useState<string | null>(null);
+  /** Neutral "not a receipt" hint — no wizard changes, manual entry follows. */
+  const [unknownNotice, setUnknownNotice] = useState(false);
   /** Pre-filled from receipt extraction; user-editable. */
   const [servicePercent, setServicePercent] = useState("");
   const [customTaxPercent, setCustomTaxPercent] = useState("");
@@ -26,6 +30,8 @@ export default function BillStep() {
   async function handleFile(file: File) {
     setUpload({ kind: "uploading" });
     setMismatch(null);
+    setTxnNotice(null);
+    setUnknownNotice(false);
     try {
       const resized = await resizeImageForUpload(file);
       const formData = new FormData();
@@ -37,6 +43,22 @@ export default function BillStep() {
       const data = await res.json();
       if (!res.ok) {
         setUpload({ kind: "error", message: data.error ?? "Extraction failed." });
+        return;
+      }
+      if (data.kind === "transaction") {
+        store.setPendingReceipt(resized);
+        store.loadTransactionBill(data.bill_name, data.amount_cents, data.currency);
+        setTxnNotice(
+          `Transaction record detected${data.date ? ` (${data.date})` : ""} — created a single-item bill for ${data.currency} ${formatCents(data.amount_cents)}. Review the amount and rename it.`,
+        );
+        setUpload({ kind: "idle" });
+        return;
+      }
+      if (data.kind === "unknown") {
+        // Not a receipt or payment record: leave the wizard untouched.
+        store.setPendingReceipt(resized);
+        setUnknownNotice(true);
+        setUpload({ kind: "idle" });
         return;
       }
       store.setPendingReceipt(resized);
@@ -72,10 +94,13 @@ export default function BillStep() {
       <section className="rounded-xl bg-white p-4 shadow-sm">
         <h2 className="text-sm font-semibold text-slate-700">Receipt</h2>
         <p className="mt-1 text-xs text-slate-500">
-          Upload a receipt photo and we&apos;ll extract the items with AI. Images are
-          sent to a third-party AI service for extraction; if you save the bill,
-          the image is stored privately alongside it so you can review the
-          original later.
+          Upload a receipt photo and we&apos;ll extract the items with AI. Payment
+          screenshots (TNG, bank, card) work too — we&apos;ll turn them into a
+          single-item bill. Images are sent to a third-party AI service for
+          extraction; if you save the bill, the image is stored privately
+          alongside it so you can review the original later. Tip: crop out your
+          account balance and card details before uploading a wallet or bank
+          screenshot.
         </p>
         <div className="mt-3 flex gap-2">
           <input
@@ -101,6 +126,17 @@ export default function BillStep() {
         </div>
         {upload.kind === "error" && (
           <p className="mt-2 text-xs text-red-600">{upload.message}</p>
+        )}
+        {txnNotice && (
+          <p className="mt-2 rounded-lg bg-amber-50 p-2 text-xs text-amber-700">
+            ⚠ {txnNotice}
+          </p>
+        )}
+        {unknownNotice && (
+          <p className="mt-2 rounded-lg bg-slate-50 p-2 text-xs text-slate-600">
+            This image doesn&apos;t look like a receipt or payment record — you can
+            add items manually below.
+          </p>
         )}
         {mismatch && (
           <p className="mt-2 rounded-lg bg-amber-50 p-2 text-xs text-amber-700">

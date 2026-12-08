@@ -5,6 +5,7 @@ import { getDb } from "@/db";
 import { bills } from "@/db/schema";
 import { formatCents } from "@/lib/money";
 import HistoryActions from "@/components/HistoryActions";
+import TopNav from "@/components/TopNav";
 
 export const dynamic = "force-dynamic";
 
@@ -19,7 +20,7 @@ export default async function HistoryPage() {
   const rows = await db
     .select()
     .from(bills)
-    .where(eq(bills.ownerId, user.id))
+    .where(and(eq(bills.ownerId, user.id), isNull(bills.tripId)))
     .orderBy(desc(bills.createdAt))
     .limit(200);
 
@@ -32,9 +33,7 @@ export default async function HistoryPage() {
     <main className="mx-auto flex min-h-screen w-full max-w-md flex-col px-4 py-6">
       <div className="flex items-center justify-between">
         <h1 className="text-2xl font-bold tracking-tight">My bills</h1>
-        <a href="/" className="text-xs font-medium text-emerald-700 hover:underline">
-          + New bill
-        </a>
+        <TopNav />
       </div>
 
       <BillSection
@@ -117,4 +116,4 @@ function BillSection({
 declare function loadRows(): Promise<
   Array<typeof bills.$inferSelect>
 >;
-void and; void isNotNull; void isNull;
+void and; void isNotNull;

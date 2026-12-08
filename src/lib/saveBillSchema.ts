@@ -36,6 +36,13 @@ export const saveBillSchema = z.object({
   assignments: z.record(z.string(), z.array(z.string())),
   /** Drafts are bills saved mid-setup for invite-first collaboration. */
   status: z.enum(["draft", "unsettled"]).default("unsettled"),
+  /** Trip mode: the trip this bill belongs to and who paid it. */
+  trip_id: z.string().uuid().optional(),
+  payer_member_id: z.string().uuid().optional(),
+  /** Trip member backing each participant, keyed by participant payload id. */
+  participant_trip_members: z
+    .record(z.string(), z.string().uuid())
+    .optional(),
 });
 
 export type SaveBillPayload = z.infer<typeof saveBillSchema>;

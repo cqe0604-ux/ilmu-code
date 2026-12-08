@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { and, asc, desc, eq } from "drizzle-orm";
+import { asc, desc, eq } from "drizzle-orm";
 import { createClient } from "@/lib/supabase/server";
 import { getDb } from "@/db";
 import {
@@ -9,6 +9,7 @@ import {
   participants,
   summaries,
 } from "@/db/schema";
+import { billAccessLevel } from "@/lib/tripAuth";
 
 /**
  * GET: the same collaborative state shape as /api/share/[token], but
@@ -31,9 +32,14 @@ export async function GET(
   const [bill] = await db
     .select()
     .from(bills)
-    .where(and(eq(bills.id, id), eq(bills.ownerId, user.id)))
+    .where(eq(bills.id, id))
     .limit(1);
   if (!bill) {
+    return NextResponse.json({ error: "Bill not found." }, { status: 404 });
+  }
+  // Owner or trip collaborator (assignment editors poll this endpoint).
+  const access = await billAccessLevel(bill, user.id);
+  if (access === "viewer") {
     return NextResponse.json({ error: "Bill not found." }, { status: 404 });
   }
 

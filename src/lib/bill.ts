@@ -22,6 +22,8 @@ export interface Participant {
   user_id: string | null;
   is_claimed: boolean;
   sort_order: number;
+  /** Trip-mode anchor: roster member of the trip this bill belongs to. */
+  trip_member_id?: string | null;
 }
 
 export interface Bill {
@@ -37,6 +39,10 @@ export interface Bill {
   total_cents: number;
   /** draft = saved mid-setup for invite-first collaboration. */
   status: BillStatus;
+  /** Set when this bill belongs to a trip. */
+  trip_id?: string | null;
+  /** Trip member who paid the bill (required for trip bills). */
+  payer_member_id?: string | null;
   items: BillItem[];
   participants: Participant[];
   created_at: string | null;

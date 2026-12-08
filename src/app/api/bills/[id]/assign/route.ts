@@ -1,11 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
-import { and, eq } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { createClient } from "@/lib/supabase/server";
 import { getDb } from "@/db";
 import { bills } from "@/db/schema";
 import { applyAssignment } from "@/lib/billMutations";
+import { billAccessLevel, canEditTrip } from "@/lib/tripAuth";
 
-/** Owner-scoped assignment edit: { itemId, participantIds }. */
+/** Owner- or trip-collaborator-scoped assignment edit: { itemId, participantIds }. */
 export async function POST(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> },
@@ -37,13 +38,21 @@ export async function POST(
   }
 
   const db = getDb();
-  const [owned] = await db
-    .select({ id: bills.id })
+  const [bill] = await db
+    .select({ id: bills.id, ownerId: bills.ownerId, tripId: bills.tripId })
     .from(bills)
-    .where(and(eq(bills.id, id), eq(bills.ownerId, user.id)))
+    .where(eq(bills.id, id))
     .limit(1);
-  if (!owned) {
+  if (!bill) {
     return NextResponse.json({ error: "Bill not found." }, { status: 404 });
+  }
+  const access = await billAccessLevel(bill, user.id);
+  if (!canEditTrip(access)) {
+    // viewer => 403; non-existent (shouldn't happen since bill was found) => 404
+    return NextResponse.json(
+      { error: "You don't have permission to edit this bill." },
+      { status: 403 },
+    );
   }
 
   try {

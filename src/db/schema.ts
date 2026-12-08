@@ -1,3 +1,4 @@
+import { sql } from "drizzle-orm";
 import {
   boolean,
   index,
@@ -19,6 +20,52 @@ export const users = pgTable("users", {
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
+export const trips = pgTable(
+  "trips",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    ownerId: uuid("owner_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    name: text("name").notNull().default(""),
+    baseCurrency: text("base_currency").notNull().default("MYR"),
+    status: text("status").notNull().default("active"),
+    /** Map currency -> manual exchange rate to base, written at settlement. */
+    settledRates: jsonb("settled_rates"),
+    /** Capability token for the shared/join trip view (null = private). */
+    shareToken: text("share_token"),
+    /** Owner's global switch: collaborators may edit when true. */
+    allowCollaboration: boolean("allow_collaboration").notNull().default(false),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("trips_owner_id_idx").on(t.ownerId, t.createdAt)],
+);
+
+export const tripMembers = pgTable(
+  "trip_members",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    tripId: uuid("trip_id")
+      .notNull()
+      .references(() => trips.id, { onDelete: "cascade" }),
+    displayName: text("display_name").notNull().default(""),
+    userId: uuid("user_id").references(() => users.id, { onDelete: "set null" }),
+    /** 'viewer' | 'collaborator' — effective only when trip.allow_collaboration. */
+    role: text("role").notNull().default("viewer"),
+    sortOrder: integer("sort_order").notNull().default(0),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("trip_members_trip_id_idx").on(t.tripId, t.sortOrder),
+    uniqueIndex("trip_members_trip_display_key").on(t.tripId, t.displayName),
+    // One claimed slot per user per trip (partial: unclaimed slots are null).
+    uniqueIndex("trip_members_trip_user_key")
+      .on(t.tripId, t.userId)
+      .where(sql`user_id is not null`),
+  ],
+);
+
 export const bills = pgTable(
   "bills",
   {
@@ -26,6 +73,10 @@ export const bills = pgTable(
     ownerId: uuid("owner_id")
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
+    tripId: uuid("trip_id").references(() => trips.id, { onDelete: "cascade" }),
+    payerMemberId: uuid("payer_member_id").references(() => tripMembers.id, {
+      onDelete: "set null",
+    }),
     name: text("name").notNull().default(""),
     currency: text("currency").notNull().default("MYR"),
     taxCents: integer("tax_cents").notNull().default(0),
@@ -72,6 +123,10 @@ export const participants = pgTable(
       .references(() => bills.id, { onDelete: "cascade" }),
     displayName: text("display_name").notNull().default(""),
     userId: uuid("user_id").references(() => users.id, { onDelete: "set null" }),
+    /** Trip-mode anchor: this participant is a roster member of the trip. */
+    tripMemberId: uuid("trip_member_id").references(() => tripMembers.id, {
+      onDelete: "set null",
+    }),
     isClaimed: boolean("is_claimed").notNull().default(false),
     sortOrder: integer("sort_order").notNull().default(0),
   },

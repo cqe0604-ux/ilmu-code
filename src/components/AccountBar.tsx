@@ -14,7 +14,8 @@ function displayName(user: User): string {
   );
 }
 
-/** Header account indicator: username topline + My bills / Sign out actions. */
+/** Header account indicator: username topline + sign-in / sign-out actions.
+ * "My bills" lives in TopNav — the actions variant must not duplicate it. */
 export default function AccountBar({
   variant = "actions",
 }: {
@@ -63,22 +64,13 @@ export default function AccountBar({
   }
 
   return (
-    <div className="flex items-center gap-2">
-      <a
-        href="/history"
-        className="flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white shadow-sm transition hover:bg-emerald-700"
+    <form action="/auth/signout" method="post">
+      <button
+        type="submit"
+        className="text-xs text-slate-400 underline hover:text-slate-600"
       >
-        <span aria-hidden>📋</span>
-        My bills
-      </a>
-      <form action="/auth/signout" method="post">
-        <button
-          type="submit"
-          className="text-xs text-slate-400 underline hover:text-slate-600"
-        >
-          Sign out
-        </button>
-      </form>
-    </div>
+        Sign out
+      </button>
+    </form>
   );
 }

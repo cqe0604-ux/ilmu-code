@@ -1,7 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
 import OpenAI from "openai";
 import { checkRateLimit, clientIpFromHeaders } from "@/lib/rateLimit";
-import { extractionSchema, normalizeRawExtraction, processExtraction } from "@/lib/extract";
+import {
+  extractionSchema,
+  normalizeRawExtraction,
+  normalizeTransactionExtraction,
+  processExtraction,
+  transactionSchema,
+} from "@/lib/extract";
 
 // ILMU Vision took ~65s during testing on an unresized receipt.
 export const maxDuration = 120;
@@ -79,7 +85,7 @@ export async function POST(request: NextRequest) {
   } catch (err) {
     console.error("ILMU extraction failed:", err);
     return NextResponse.json(
-      { error: "Receipt extraction failed. You can enter the bill manually." },
+      { error: "Extraction failed. You can enter the bill manually." },
       { status: 502 },
     );
   }
@@ -89,21 +95,43 @@ export async function POST(request: NextRequest) {
     parsedJson = JSON.parse(content);
   } catch {
     return NextResponse.json(
-      { error: "Could not parse the receipt. You can enter the bill manually." },
+      { error: "Could not parse the image. You can enter the bill manually." },
       { status: 502 },
     );
   }
 
-  const normalized = normalizeRawExtraction(parsedJson);
   console.log("Raw ILMU extraction:", JSON.stringify(parsedJson));
+
+  // The unified prompt classifies first: receipt | transaction | unknown.
+  const rawType =
+    typeof parsedJson === "object" &&
+    parsedJson !== null &&
+    typeof (parsedJson as Record<string, unknown>).type === "string"
+      ? ((parsedJson as Record<string, unknown>).type as string)
+      : undefined;
+
+  if (rawType === "transaction") {
+    const normalized = normalizeTransactionExtraction(parsedJson);
+    const validated = transactionSchema.safeParse(normalized);
+    if (!validated.success || validated.data.amount_cents === 0) {
+      console.error("Transaction extraction validation failed:", JSON.stringify(parsedJson));
+      return NextResponse.json({ kind: "unknown" });
+    }
+    return NextResponse.json({ kind: "transaction", ...validated.data });
+  }
+
+  if (rawType === "unknown") {
+    return NextResponse.json({ kind: "unknown" });
+  }
+
+  // Receipts: ILMU may omit the type field on older-style responses, so any
+  // non-transaction payload goes down the receipt path.
+  const normalized = normalizeRawExtraction(parsedJson);
   const validated = extractionSchema.safeParse(normalized);
   if (!validated.success) {
     console.error("Extraction validation failed:", JSON.stringify(parsedJson));
-    return NextResponse.json(
-      { error: "Receipt format was unexpected. You can enter the bill manually." },
-      { status: 502 },
-    );
+    return NextResponse.json({ kind: "unknown" });
   }
 
-  return NextResponse.json(processExtraction(validated.data));
+  return NextResponse.json({ kind: "receipt", ...processExtraction(validated.data) });
 }

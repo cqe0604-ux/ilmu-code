@@ -13,11 +13,30 @@ import { parseAmountToCents } from "@/lib/money";
 
 export type WizardStep = "bill" | "people" | "assign" | "summary";
 
+interface TripMemberInfo {
+  id: string;
+  display_name: string;
+}
+
 interface BillStore {
   step: WizardStep;
   bill: Bill;
   /** Explicit per-item participant lists (wins over item.split_all). */
   assignments: Record<string, string[]>;
+  /**
+   * Trip mode: when set, this bill belongs to a trip and its participants
+   * are anchored to the trip roster. Not part of the Bill wire shape.
+   */
+  trip: { id: string; name: string; baseCurrency: string; members: TripMemberInfo[] } | null;
+  setTrip: (
+    trip: { id: string; name: string; baseCurrency: string; members: TripMemberInfo[] } | null,
+  ) => void;
+  /** temp participant id -> trip member id (trip mode only). */
+  tripMemberMap: Record<string, string>;
+  setTripMember: (participantId: string, memberId: string | null) => void;
+  /** Trip member who paid this bill (trip mode only). */
+  payerMemberId: string | null;
+  setPayerMember: (memberId: string | null) => void;
   /**
    * Resized receipt image waiting to be uploaded on save. Intentionally not
    * persisted to sessionStorage (File objects aren't serializable) — it only
@@ -56,6 +75,12 @@ interface BillStore {
     data: { bill_name: string; currency: string; tax_cents: number; service_charge_cents: number; adjustment_cents: number; tax_inclusive: boolean },
     items: Array<{ name: string; price_cents: number }>,
   ) => void;
+  /** Transaction-record extraction: reset to a single full-amount item. */
+  loadTransactionBill: (
+    name: string,
+    cents: number,
+    currency: string,
+  ) => void;
   // people step
   addParticipant: () => void;
   renameParticipant: (id: string, name: string) => void;
@@ -90,6 +115,19 @@ export const useBillStore = create<BillStore>((set, get) => ({
   assignments: {},
   pendingReceipt: null,
   setPendingReceipt: (file) => set({ pendingReceipt: file }),
+  trip: null,
+  setTrip: (trip) =>
+    set({ trip, tripMemberMap: {}, payerMemberId: null }),
+  tripMemberMap: {},
+  setTripMember: (participantId, memberId) =>
+    set((s) => {
+      const map = { ...s.tripMemberMap };
+      if (memberId === null) delete map[participantId];
+      else map[participantId] = memberId;
+      return { tripMemberMap: map };
+    }),
+  payerMemberId: null,
+  setPayerMember: (memberId) => set({ payerMemberId: memberId }),
   serverBillId: null,
   participantServerIds: null,
   markServerSaved: (billId, participantIds) => {
@@ -140,7 +178,14 @@ export const useBillStore = create<BillStore>((set, get) => ({
 
   goTo: (step) => set({ step }),
   resetAll: () =>
-    set({ step: "bill", bill: emptyBill(), assignments: {}, pendingReceipt: null }),
+    set({
+      step: "bill",
+      bill: emptyBill(),
+      assignments: {},
+      pendingReceipt: null,
+      trip: null,
+      tripMemberMap: {},
+    }),
   restoreBill: (bill, assignments, step) =>
     set({ bill, assignments, step }),
 
@@ -249,6 +294,30 @@ export const useBillStore = create<BillStore>((set, get) => ({
           split_all: true,
           sort_order: i,
         })),
+        participants: s.bill.participants,
+      }),
+      assignments: {},
+    })),
+
+  loadTransactionBill: (name, cents, currency) =>
+    set((s) => ({
+      bill: refreshTotal({
+        ...s.bill,
+        name,
+        currency,
+        tax_cents: 0,
+        service_charge_cents: 0,
+        adjustment_cents: 0,
+        tax_inclusive: true,
+        items: [
+          {
+            id: newTempId("item"),
+            name: name || "Payment",
+            price_cents: cents,
+            split_all: true,
+            sort_order: 0,
+          },
+        ],
         participants: s.bill.participants,
       }),
       assignments: {},

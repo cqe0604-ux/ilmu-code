@@ -19,6 +19,9 @@ export default function SummaryStep() {
   const assignments = useBillStore((s) => s.assignments);
   const pendingReceipt = useBillStore((s) => s.pendingReceipt);
   const serverBillId = useBillStore((s) => s.serverBillId);
+  const trip = useBillStore((s) => s.trip);
+  const tripMemberMap = useBillStore((s) => s.tripMemberMap);
+  const payerMemberId = useBillStore((s) => s.payerMemberId);
   const markFinalized = useBillStore((s) => s.markFinalized);
   const resetAll = useBillStore((s) => s.resetAll);
   const [user, setUser] = useState<User | null>(null);
@@ -63,6 +66,16 @@ export default function SummaryStep() {
         })),
         assignments,
         status: "unsettled",
+        // Trip mode fields (undefined → stripped by JSON for normal bills).
+        ...(trip
+          ? {
+              trip_id: trip.id,
+              payer_member_id: payerMemberId ?? undefined,
+              participant_trip_members: Object.fromEntries(
+                bill.participants.map((p) => [p.id, tripMemberMap[p.id]]),
+              ),
+            }
+          : {}),
       };
       // Draft bills update in place; fresh bills POST.
       const res = isDraft

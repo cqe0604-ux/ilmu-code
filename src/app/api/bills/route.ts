@@ -1,12 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { getDb } from "@/db";
-import { bills, billItems, itemAssignments, participants } from "@/db/schema";
+import { bills, billItems, itemAssignments, participants, tripMembers, trips } from "@/db/schema";
 import { saveBillSchema } from "@/lib/saveBillSchema";
+import { canEditTrip, tripPermission } from "@/lib/tripAuth";
 
 const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
+const SIX_MONTHS_MS = 182 * 24 * 60 * 60 * 1000;
 const MAX_RECEIPT_BYTES = 5 * 1024 * 1024;
 const RECEIPT_TYPES = new Set(["image/jpeg", "image/png"]);
 
@@ -83,8 +85,79 @@ export async function POST(request: NextRequest) {
   }
 
   const db = getDb();
+
+  // Trip mode: validate trip ownership-or-collaboration, payer, and
+  // participant→member map. Collaborators may add bills to trips they belong
+  // to (when the owner's collaboration switch is on); everyone else must own.
+  let tripId: string | null = null;
+  let payerMemberId: string | null = null;
+  if (data.trip_id) {
+    const [trip] = await db
+      .select({ id: trips.id, ownerId: trips.ownerId, allowCollaboration: trips.allowCollaboration })
+      .from(trips)
+      .where(eq(trips.id, data.trip_id))
+      .limit(1);
+    if (!trip) {
+      return NextResponse.json({ error: "Trip not found." }, { status: 404 });
+    }
+    const members = await db
+      .select({ id: tripMembers.id, userId: tripMembers.userId, role: tripMembers.role })
+      .from(tripMembers)
+      .where(eq(tripMembers.tripId, trip.id));
+    const permission = tripPermission(trip, members, user.id);
+    if (permission !== "owner" && !canEditTrip(permission)) {
+      return NextResponse.json(
+        { error: "You don't have permission to add bills to this trip." },
+        { status: 403 },
+      );
+    }
+    tripId = trip.id;
+    if (data.payer_member_id) {
+      const [payer] = await db
+        .select({ id: tripMembers.id })
+        .from(tripMembers)
+        .where(
+          and(
+            eq(tripMembers.id, data.payer_member_id),
+            eq(tripMembers.tripId, trip.id),
+          ),
+        )
+        .limit(1);
+      if (!payer) {
+        return NextResponse.json(
+          { error: "Payer is not a member of this trip." },
+          { status: 400 },
+        );
+      }
+      payerMemberId = payer.id;
+    } else {
+      return NextResponse.json(
+        { error: "Trip bills require a payer." },
+        { status: 400 },
+      );
+    }
+    // Every participant must map to a distinct roster member of this trip.
+    const memberIds = new Set(members.map((m) => m.id));
+    const memberMap = data.participant_trip_members ?? {};
+    const mapped = data.participants.map((p) => memberMap[p.id]);
+    if (mapped.some((m) => !m || !memberIds.has(m))) {
+      return NextResponse.json(
+        { error: "Every participant must map to a trip member." },
+        { status: 400 },
+      );
+    }
+    if (new Set(mapped).size !== mapped.length) {
+      return NextResponse.json(
+        { error: "A trip member can appear on a bill only once." },
+        { status: 400 },
+      );
+    }
+  }
+
   const billId = crypto.randomUUID();
-  const expiresAt = new Date(Date.now() + SEVEN_DAYS_MS);
+  // Trip bills live for 6 months (trips run long); normal bills keep the
+  // 7-day expiry. Archive still clears expires_at as the escape hatch.
+  const expiresAt = new Date(Date.now() + (tripId ? SIX_MONTHS_MS : SEVEN_DAYS_MS));
 
   // Upload the receipt to the private bucket before touching the DB so the
   // row can reference the final path; removed again if the save fails.
@@ -123,6 +196,8 @@ export async function POST(request: NextRequest) {
         totalCents: data.total_cents,
         receiptPath,
         status: data.status,
+        tripId,
+        payerMemberId,
         expiresAt,
       });
 
@@ -172,6 +247,22 @@ export async function POST(request: NextRequest) {
           const tempId = data.participants[i]?.id;
           if (tempId) dbParticipantId.set(tempId, r.id);
         });
+
+      // Trip mode: attach each participant to its roster member (positional,
+      // matching the insert order above).
+      if (tripId) {
+        const memberMap = data.participant_trip_members ?? {};
+        const sorted = [...participantRows].sort((a, b) => a.sortOrder - b.sortOrder);
+        for (let i = 0; i < data.participants.length && i < sorted.length; i++) {
+          const memberId = memberMap[data.participants[i].id];
+          if (memberId) {
+            await tx
+              .update(participants)
+              .set({ tripMemberId: memberId })
+              .where(eq(participants.id, sorted[i].id));
+          }
+        }
+      }
 
       const assignmentRows = Object.entries(data.assignments).flatMap(
         ([tempItemId, tempParticipantIds]) => {

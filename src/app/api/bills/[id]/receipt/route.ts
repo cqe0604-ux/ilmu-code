@@ -1,13 +1,15 @@
 import { NextRequest, NextResponse } from "next/server";
-import { and, eq } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { getDb } from "@/db";
 import { bills } from "@/db/schema";
+import { billAccessLevel } from "@/lib/tripAuth";
 
 /**
- * GET /api/bills/[id]/receipt — owner-checked redirect to a short-lived
- * signed URL of the stored receipt image.
+ * GET /api/bills/[id]/receipt — owner or trip-member-checked redirect to a
+ * short-lived signed URL of the stored receipt image. Trip collaborators and
+ * viewers may view evidence for bills they're splitting.
  */
 export async function GET(
   _request: NextRequest,
@@ -24,10 +26,17 @@ export async function GET(
 
   const db = getDb();
   const [bill] = await db
-    .select({ receiptPath: bills.receiptPath })
+    .select({ receiptPath: bills.receiptPath, ownerId: bills.ownerId, tripId: bills.tripId })
     .from(bills)
-    .where(and(eq(bills.id, id), eq(bills.ownerId, user.id)))
+    .where(eq(bills.id, id))
     .limit(1);
+  if (!bill) {
+    return NextResponse.json({ error: "No receipt stored." }, { status: 404 });
+  }
+  const access = await billAccessLevel(bill, user.id);
+  if (access === "viewer") {
+    return NextResponse.json({ error: "No receipt stored." }, { status: 404 });
+  }
 
   if (!bill?.receiptPath) {
     return NextResponse.json({ error: "No receipt stored." }, { status: 404 });
