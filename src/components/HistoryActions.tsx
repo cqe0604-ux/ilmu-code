@@ -17,9 +17,12 @@ export default function HistoryActions({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
+  /** Which action is in flight — drives the "Working…" label. */
+  const [pendingAction, setPendingAction] = useState<string | null>(null);
 
   async function act(action: "settle" | "reopen" | "archive" | "delete") {
     setBusy(true);
+    setPendingAction(action);
     setError(null);
     try {
       const res = await fetch("/api/bills/actions", {
@@ -37,9 +40,13 @@ export default function HistoryActions({
       setError("Network error.");
     } finally {
       setBusy(false);
+      setPendingAction(null);
       setConfirmingDelete(false);
     }
   }
+
+  const pendingLabel = (fallback: string) =>
+    pendingAction ? "Working…" : fallback;
 
   const btn =
     "rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-600 hover:border-emerald-400 hover:text-emerald-700 disabled:opacity-50";
@@ -48,16 +55,16 @@ export default function HistoryActions({
     <div className="mt-3 flex items-center gap-2">
       {status === "settled" ? (
         <button onClick={() => act("reopen")} disabled={busy} className={btn}>
-          Reopen
+          {pendingLabel("Reopen")}
         </button>
       ) : (
         <button onClick={() => act("settle")} disabled={busy} className={btn}>
-          Mark settled
+          {pendingLabel("Mark settled")}
         </button>
       )}
       {!isArchived && (
         <button onClick={() => act("archive")} disabled={busy} className={btn}>
-          Archive
+          {pendingLabel("Archive")}
         </button>
       )}
       {confirmingDelete ? (
@@ -68,7 +75,7 @@ export default function HistoryActions({
             disabled={busy}
             className="rounded-lg bg-red-600 px-2 py-1 text-xs font-medium text-white"
           >
-            Yes
+            {pendingAction === "delete" ? "Working…" : "Yes"}
           </button>
           <button onClick={() => setConfirmingDelete(false)} className="underline">
             No

@@ -85,7 +85,7 @@ export default function TripCollaborationCard({
         <span>
           Let collaborators add bills & edit assignments
           <span className="ml-1 text-xs text-slate-400">
-            (switch {switchOn ? "on" : "off"})
+            {busy ? "(saving…)" : `(switch ${switchOn ? "on" : "off"})`}
           </span>
         </span>
       </label>

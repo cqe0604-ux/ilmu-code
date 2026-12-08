@@ -135,7 +135,7 @@ export default function TripSettlement({
             disabled={busy}
             className="flex-1 rounded-lg bg-emerald-600 px-3 py-2 text-sm font-semibold text-white disabled:opacity-40"
           >
-            Settle trip
+            {busy ? "Working…" : "Settle trip"}
           </button>
         )}
         {status === "settled" && (
@@ -144,7 +144,7 @@ export default function TripSettlement({
             disabled={busy}
             className="flex-1 rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-600 disabled:opacity-40"
           >
-            Reopen trip
+            {busy ? "Working…" : "Reopen trip"}
           </button>
         )}
       </div>
