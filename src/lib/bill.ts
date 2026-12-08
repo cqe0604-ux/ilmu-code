@@ -35,6 +35,8 @@ export interface Bill {
   adjustment_cents: number;
   tax_inclusive: boolean;
   total_cents: number;
+  /** draft = saved mid-setup for invite-first collaboration. */
+  status: BillStatus;
   items: BillItem[];
   participants: Participant[];
   created_at: string | null;

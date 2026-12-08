@@ -7,6 +7,11 @@ import { formatCents } from "@/lib/money";
 import { splitBill } from "@/lib/split";
 import type { Bill } from "@/lib/bill";
 import HistoryActions from "@/components/HistoryActions";
+import ReceiptDisclosure from "@/components/ReceiptDisclosure";
+import ShareControls from "@/components/ShareControls";
+import OwnerAssignmentEditor from "@/components/OwnerAssignmentEditor";
+import { desc } from "drizzle-orm";
+import { summaries } from "@/db/schema";
 
 export const dynamic = "force-dynamic";
 
@@ -41,6 +46,13 @@ export default async function BillDetailPage({
     .where(eq(participants.billId, id))
     .orderBy(asc(participants.sortOrder));
 
+  const [latestSummary] = await db
+    .select({ basedOnVersion: summaries.basedOnVersion })
+    .from(summaries)
+    .where(eq(summaries.billId, id))
+    .orderBy(desc(summaries.confirmedAt))
+    .limit(1);
+
   // Rebuild the guest-shape bill + assignments so the Phase 1 split math
   // (and its exact-cent guarantees) can be reused directly.
   const assignments: Record<string, string[]> = {};
@@ -65,6 +77,7 @@ export default async function BillDetailPage({
     adjustment_cents: bill.adjustmentCents,
     tax_inclusive: bill.taxInclusive,
     total_cents: bill.totalCents,
+    status: bill.status as Bill["status"],
     items: items.map((i) => ({
       id: i.id,
       name: i.name,
@@ -97,6 +110,7 @@ export default async function BillDetailPage({
         {bill.status === "settled" ? "settled" : "unsettled"}
         {bill.expiresAt && ` · expires ${bill.expiresAt.toLocaleDateString()}`}
       </p>
+      {bill.receiptPath && <ReceiptDisclosure billId={bill.id} />}
 
       {/* Per-person split */}
       <section className="mt-5 rounded-xl bg-white p-4 shadow-sm">
@@ -188,6 +202,8 @@ export default async function BillDetailPage({
         </div>
       </section>
 
+      <OwnerAssignmentEditor billId={bill.id} />
+
       {/* Charges breakdown */}
       <section className="mt-4 rounded-xl bg-white p-4 shadow-sm">
         <h2 className="text-sm font-semibold text-slate-700">Charges</h2>
@@ -197,6 +213,14 @@ export default async function BillDetailPage({
           <Row label="Rounding / discount" value={bill.adjustmentCents} currency={bill.currency} />
         </dl>
       </section>
+
+      <ShareControls
+        billId={bill.id}
+        initialToken={bill.shareToken}
+        hasConfirmedSummary={
+          latestSummary?.basedOnVersion === bill.assignmentsVersion
+        }
+      />
 
       <div className="mt-4">
         <HistoryActions

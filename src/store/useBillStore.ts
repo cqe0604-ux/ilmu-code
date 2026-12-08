@@ -18,6 +18,23 @@ interface BillStore {
   bill: Bill;
   /** Explicit per-item participant lists (wins over item.split_all). */
   assignments: Record<string, string[]>;
+  /**
+   * Resized receipt image waiting to be uploaded on save. Intentionally not
+   * persisted to sessionStorage (File objects aren't serializable) — it only
+   * survives within the current page session.
+   */
+  pendingReceipt: File | null;
+  setPendingReceipt: (file: File | null) => void;
+  /** Server-side bill id once the wizard bill has been draft-saved. */
+  serverBillId: string | null;
+  /** temp participant id -> server uuid, set after draft-save conversion. */
+  participantServerIds: Record<string, string> | null;
+  markServerSaved: (billId: string, participantIds: Record<string, string>) => void;
+  /** Swap item temp ids for server ids after draft-save. */
+  convertItemIds: (itemIds: Record<string, string>) => void;
+  markFinalized: () => void;
+  /** Swap temp participant ids for server ids across bill + assignments. */
+  convertToServerBill: (participantIds: Record<string, string>) => void;
   // wizard
   goTo: (step: WizardStep) => void;
   resetAll: () => void;
@@ -52,6 +69,7 @@ function emptyBill(): Bill {
   return {
     id: newTempId("bill"),
     owner_id: null,
+    status: "unsettled" as const,
     name: "",
     currency: "MYR",
     tax_cents: 0,
@@ -70,9 +88,59 @@ export const useBillStore = create<BillStore>((set, get) => ({
   step: "bill",
   bill: emptyBill(),
   assignments: {},
+  pendingReceipt: null,
+  setPendingReceipt: (file) => set({ pendingReceipt: file }),
+  serverBillId: null,
+  participantServerIds: null,
+  markServerSaved: (billId, participantIds) => {
+    get().convertToServerBill(participantIds);
+    set({ serverBillId: billId, participantServerIds: participantIds });
+  },
+  convertItemIds: (itemIds) =>
+    set((s) => {
+      const remap = (id: string) => itemIds[id] ?? id;
+      return {
+        bill: {
+          ...s.bill,
+          items: s.bill.items.map((i) => ({ ...i, id: remap(i.id) })),
+        },
+        assignments: Object.fromEntries(
+          Object.entries(s.assignments).map(([itemId, ids]) => [
+            remap(itemId),
+            ids,
+          ]),
+        ),
+      };
+    }),
+  markFinalized: () =>
+    set((s) =>
+      s.bill.status === "draft"
+        ? { bill: { ...s.bill, status: "unsettled" } }
+        : {},
+    ),
+  convertToServerBill: (participantIds) =>
+    set((s) => {
+      const remap = (id: string) => participantIds[id] ?? id;
+      return {
+        bill: {
+          ...s.bill,
+          participants: s.bill.participants.map((p) => ({
+            ...p,
+            id: remap(p.id),
+          })),
+        },
+        assignments: Object.fromEntries(
+          Object.entries(s.assignments).map(([itemId, ids]) => [
+            itemId,
+            ids.map(remap),
+          ]),
+        ),
+      };
+    }),
 
   goTo: (step) => set({ step }),
-  resetAll: () => set({ step: "bill", bill: emptyBill(), assignments: {} }),
+  resetAll: () =>
+    set({ step: "bill", bill: emptyBill(), assignments: {}, pendingReceipt: null }),
   restoreBill: (bill, assignments, step) =>
     set({ bill, assignments, step }),
 

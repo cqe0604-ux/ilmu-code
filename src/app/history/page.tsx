@@ -78,10 +78,19 @@ function BillSection({
                   <div className="min-w-0">
                     <p className="truncate text-sm font-medium">
                       {bill.name || "Untitled bill"}
+                      {bill.status === "draft" && (
+                        <span className="ml-2 rounded-full bg-slate-200 px-2 py-0.5 text-xs text-slate-500">
+                          draft
+                        </span>
+                      )}
                     </p>
                     <p className="text-xs text-slate-400">
                       {bill.createdAt.toLocaleDateString()} ·{" "}
-                      {bill.status === "settled" ? "settled" : "unsettled"}
+                      {bill.status === "settled"
+                        ? "settled"
+                        : bill.status === "draft"
+                          ? "draft — invite sent"
+                          : "unsettled"}
                       {bill.expiresAt &&
                         ` · expires ${bill.expiresAt.toLocaleDateString()}`}
                     </p>

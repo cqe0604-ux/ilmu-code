@@ -39,6 +39,7 @@ export default function BillStep() {
         setUpload({ kind: "error", message: data.error ?? "Extraction failed." });
         return;
       }
+      store.setPendingReceipt(resized);
       store.replaceBillFromExtraction(data, data.items);
       store.setTaxInclusive(data.tax_inclusive);
       setMismatch(data.mismatch ?? null);
@@ -72,8 +73,9 @@ export default function BillStep() {
         <h2 className="text-sm font-semibold text-slate-700">Receipt</h2>
         <p className="mt-1 text-xs text-slate-500">
           Upload a receipt photo and we&apos;ll extract the items with AI. Images are
-          sent to a third-party AI service and discarded immediately after
-          extraction — never stored.
+          sent to a third-party AI service for extraction; if you save the bill,
+          the image is stored privately alongside it so you can review the
+          original later.
         </p>
         <div className="mt-3 flex gap-2">
           <input

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { and, eq } from "drizzle-orm";
 import { createClient } from "@/lib/supabase/server";
+import { createAdminClient } from "@/lib/supabase/admin";
 import { getDb } from "@/db";
 import { bills } from "@/db/schema";
 
@@ -45,9 +46,19 @@ export async function POST(request: NextRequest) {
 
   try {
     if (action === "delete") {
+      // Fetch the storage path first so the receipt image can be removed too.
+      const [row] = await db
+        .select({ receiptPath: bills.receiptPath })
+        .from(bills)
+        .where(owned)
+        .limit(1);
       const deleted = await db.delete(bills).where(owned).returning({ id: bills.id });
       if (deleted.length === 0) {
         return NextResponse.json({ error: "Bill not found." }, { status: 404 });
+      }
+      // Best-effort storage cleanup; the DB row is the source of truth.
+      if (row?.receiptPath) {
+        await createAdminClient().storage.from("receipt-images").remove([row.receiptPath]);
       }
       return NextResponse.json({ ok: true });
     }

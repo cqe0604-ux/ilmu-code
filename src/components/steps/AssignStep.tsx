@@ -3,6 +3,7 @@
 import { useMemo } from "react";
 import { useBillStore } from "@/store/useBillStore";
 import { formatCents } from "@/lib/money";
+import InviteFriends from "@/components/InviteFriends";
 
 export default function AssignStep() {
   const bill = useBillStore((s) => s.bill);
@@ -106,6 +107,8 @@ export default function AssignStep() {
           Assign every item to at least one person to continue.
         </p>
       )}
+
+      <InviteFriends />
     </div>
   );
 }

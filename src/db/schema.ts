@@ -33,6 +33,8 @@ export const bills = pgTable(
     adjustmentCents: integer("adjustment_cents").notNull().default(0),
     taxInclusive: boolean("tax_inclusive").notNull().default(true),
     totalCents: integer("total_cents").notNull().default(0),
+    /** Storage path of the original receipt image (private bucket). */
+    receiptPath: text("receipt_path"),
     shareToken: text("share_token"),
     assignmentsVersion: integer("assignments_version").notNull().default(1),
     status: text("status").notNull().default("unsettled"),

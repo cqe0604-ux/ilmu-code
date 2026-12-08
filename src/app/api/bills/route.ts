@@ -1,11 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
 import { eq } from "drizzle-orm";
 import { createClient } from "@/lib/supabase/server";
+import { createAdminClient } from "@/lib/supabase/admin";
 import { getDb } from "@/db";
 import { bills, billItems, itemAssignments, participants } from "@/db/schema";
 import { saveBillSchema } from "@/lib/saveBillSchema";
 
 const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
+const MAX_RECEIPT_BYTES = 5 * 1024 * 1024;
+const RECEIPT_TYPES = new Set(["image/jpeg", "image/png"]);
 
 /** Save the current (guest) wizard bill for the signed-in user. */
 export async function POST(request: NextRequest) {
@@ -17,11 +20,39 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "Sign in required." }, { status: 401 });
   }
 
+  // Multipart: `payload` (the bill JSON) + optional `receipt` image file.
   let payload: unknown;
+  let receiptFile: File | null = null;
   try {
-    payload = await request.json();
+    const contentType = request.headers.get("content-type") ?? "";
+    if (contentType.includes("multipart/form-data")) {
+      const formData = await request.formData();
+      const raw = formData.get("payload");
+      if (typeof raw !== "string") {
+        return NextResponse.json({ error: "Missing payload field." }, { status: 400 });
+      }
+      payload = JSON.parse(raw);
+      const candidate = formData.get("receipt");
+      if (candidate instanceof File && candidate.size > 0) {
+        if (!RECEIPT_TYPES.has(candidate.type)) {
+          return NextResponse.json(
+            { error: "Receipt image must be JPEG or PNG." },
+            { status: 415 },
+          );
+        }
+        if (candidate.size > MAX_RECEIPT_BYTES) {
+          return NextResponse.json(
+            { error: "Receipt image too large (max 5 MB)." },
+            { status: 413 },
+          );
+        }
+        receiptFile = candidate;
+      }
+    } else {
+      payload = await request.json();
+    }
   } catch {
-    return NextResponse.json({ error: "Invalid JSON body." }, { status: 400 });
+    return NextResponse.json({ error: "Invalid request body." }, { status: 400 });
   }
 
   const parsed = saveBillSchema.safeParse(payload);
@@ -55,6 +86,29 @@ export async function POST(request: NextRequest) {
   const billId = crypto.randomUUID();
   const expiresAt = new Date(Date.now() + SEVEN_DAYS_MS);
 
+  // Upload the receipt to the private bucket before touching the DB so the
+  // row can reference the final path; removed again if the save fails.
+  // Uses the service-role client: ownership of the target path is guaranteed
+  // because the path is derived from our freshly generated billId.
+  let receiptPath: string | null = null;
+  if (receiptFile) {
+    const ext = receiptFile.type === "image/png" ? "png" : "jpg";
+    receiptPath = `${billId}/${crypto.randomUUID()}.${ext}`;
+    const admin = createAdminClient();
+    const { error: uploadError } = await admin.storage
+      .from("receipt-images")
+      .upload(receiptPath, await receiptFile.arrayBuffer(), {
+        contentType: receiptFile.type,
+      });
+    if (uploadError) {
+      console.error("Receipt upload failed:", uploadError);
+      return NextResponse.json(
+        { error: "Could not store the receipt image. Please try again." },
+        { status: 500 },
+      );
+    }
+  }
+
   try {
     await db.transaction(async (tx) => {
       await tx.insert(bills).values({
@@ -67,7 +121,8 @@ export async function POST(request: NextRequest) {
         adjustmentCents: data.adjustment_cents,
         taxInclusive: data.tax_inclusive,
         totalCents: data.total_cents,
-        status: "unsettled",
+        receiptPath,
+        status: data.status,
         expiresAt,
       });
 
@@ -137,6 +192,10 @@ export async function POST(request: NextRequest) {
     });
   } catch (err) {
     console.error("Failed to save bill:", err);
+    if (receiptPath) {
+      // Roll back the orphaned storage object.
+      await createAdminClient().storage.from("receipt-images").remove([receiptPath]);
+    }
     return NextResponse.json(
       { error: "Could not save the bill. Please try again." },
       { status: 500 },

@@ -12,7 +12,11 @@ export function getDb() {
     }
     const client = postgres(process.env.DATABASE_URL, {
       prepare: false, // required by Supabase's PgBouncer pooler
+      // Supabase session-mode pooler caps clients at 15 per user; dev server
+      // compiles many route modules that each grab connections.
       max: 5,
+      idle_timeout: 20,
+      max_lifetime: 60 * 10,
     });
     dbInstance = drizzle(client, { schema });
   }

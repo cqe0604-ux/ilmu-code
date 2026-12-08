@@ -46,6 +46,7 @@ function makeBill(opts?: {
     service_charge_cents: service,
     adjustment_cents: adjustment,
     tax_inclusive: taxInclusive,
+    status: "unsettled" as const,
     total_cents:
       itemTotal + (taxInclusive ? 0 : tax) + service + adjustment,
     items,

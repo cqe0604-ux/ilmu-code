@@ -14,8 +14,12 @@ function displayName(user: User): string {
   );
 }
 
-/** Header account indicator: shows the signed-in user or a Sign in link. */
-export default function AccountBar() {
+/** Header account indicator: username topline + My bills / Sign out actions. */
+export default function AccountBar({
+  variant = "actions",
+}: {
+  variant?: "topline" | "actions";
+}) {
   const [user, setUser] = useState<User | null>(null);
   const [ready, setReady] = useState(false);
 
@@ -33,7 +37,19 @@ export default function AccountBar() {
     return () => subscription.unsubscribe();
   }, []);
 
-  if (!ready) return <div className="h-8" aria-hidden />;
+  if (!ready) return <div className="h-6" aria-hidden />;
+
+  if (variant === "topline") {
+    if (!user) {
+      return <div className="h-4" aria-hidden />;
+    }
+    return (
+      <p className="text-xs text-slate-500">
+        Signed in as{" "}
+        <span className="font-semibold text-slate-700">{displayName(user)}</span>
+      </p>
+    );
+  }
 
   if (!user) {
     return (
@@ -48,12 +64,13 @@ export default function AccountBar() {
 
   return (
     <div className="flex items-center gap-2">
-      <a href="/history" className="text-xs font-medium text-emerald-700 hover:underline">
+      <a
+        href="/history"
+        className="flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white shadow-sm transition hover:bg-emerald-700"
+      >
+        <span aria-hidden>📋</span>
         My bills
       </a>
-      <span className="max-w-28 truncate text-xs text-slate-600">
-        {displayName(user)}
-      </span>
       <form action="/auth/signout" method="post">
         <button
           type="submit"

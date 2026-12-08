@@ -1,11 +1,38 @@
 "use client";
 
+import { useEffect } from "react";
 import { useBillStore } from "@/store/useBillStore";
+import InviteFriends from "@/components/InviteFriends";
+import { createClient } from "@/lib/supabase/client";
 
 export default function PeopleStep() {
   const bill = useBillStore((s) => s.bill);
   const addParticipant = useBillStore((s) => s.addParticipant);
   const renameParticipant = useBillStore((s) => s.renameParticipant);
+
+  // Signed-in owners get their own name as the first participant
+  // (prefilled once, only while the list is untouched).
+  useEffect(() => {
+    if (useBillStore.getState().bill.participants.length > 0) return;
+    const supabase = createClient();
+    supabase.auth.getUser().then(({ data }) => {
+      const u = data.user;
+      if (!u) return;
+      if (useBillStore.getState().bill.participants.length > 0) return;
+      const meta = u.user_metadata ?? {};
+      const name =
+        (meta.full_name as string) ||
+        (meta.name as string) ||
+        (u.email ?? "").split("@")[0] ||
+        "";
+      if (!name) return;
+      addParticipant();
+      const first = useBillStore.getState().bill.participants[0];
+      if (first) renameParticipant(first.id, name);
+    });
+    // Run once per mount of the People step.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const removeParticipant = useBillStore((s) => s.removeParticipant);
   const goTo = useBillStore((s) => s.goTo);
 
@@ -60,6 +87,8 @@ export default function PeopleStep() {
       >
         Next: Assign →
       </button>
+
+      <InviteFriends />
     </div>
   );
 }

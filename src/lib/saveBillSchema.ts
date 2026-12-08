@@ -34,6 +34,8 @@ export const saveBillSchema = z.object({
     .max(100),
   /** Explicit non-full assignment lists keyed by item temp id. */
   assignments: z.record(z.string(), z.array(z.string())),
+  /** Drafts are bills saved mid-setup for invite-first collaboration. */
+  status: z.enum(["draft", "unsettled"]).default("unsettled"),
 });
 
 export type SaveBillPayload = z.infer<typeof saveBillSchema>;

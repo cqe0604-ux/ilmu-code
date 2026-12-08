@@ -17,10 +17,14 @@ type SaveState =
 export default function SummaryStep() {
   const bill = useBillStore((s) => s.bill);
   const assignments = useBillStore((s) => s.assignments);
+  const pendingReceipt = useBillStore((s) => s.pendingReceipt);
+  const serverBillId = useBillStore((s) => s.serverBillId);
+  const markFinalized = useBillStore((s) => s.markFinalized);
   const resetAll = useBillStore((s) => s.resetAll);
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [save, setSave] = useState<SaveState>({ kind: "idle" });
+  const isDraft = serverBillId !== null && bill.status === "draft";
 
   usePersistGuestBill();
 
@@ -37,38 +41,50 @@ export default function SummaryStep() {
   async function saveBill() {
     setSave({ kind: "saving" });
     try {
-      const res = await fetch("/api/bills", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          name: bill.name,
-          currency: bill.currency,
-          tax_cents: bill.tax_cents,
-          service_charge_cents: bill.service_charge_cents,
-          adjustment_cents: bill.adjustment_cents,
-          tax_inclusive: bill.tax_inclusive,
-          total_cents: bill.total_cents,
-          items: bill.items.map((i) => ({
-            id: i.id,
-            name: i.name,
-            price_cents: i.price_cents,
-            split_all: i.split_all,
-            sort_order: i.sort_order,
-          })),
-          participants: bill.participants.map((p) => ({
-            id: p.id,
-            display_name: p.display_name,
-            sort_order: p.sort_order,
-          })),
-          assignments,
-        }),
-      });
+      const payload = {
+        name: bill.name,
+        currency: bill.currency,
+        tax_cents: bill.tax_cents,
+        service_charge_cents: bill.service_charge_cents,
+        adjustment_cents: bill.adjustment_cents,
+        tax_inclusive: bill.tax_inclusive,
+        total_cents: bill.total_cents,
+        items: bill.items.map((i) => ({
+          id: i.id,
+          name: i.name,
+          price_cents: i.price_cents,
+          split_all: i.split_all,
+          sort_order: i.sort_order,
+        })),
+        participants: bill.participants.map((p) => ({
+          id: p.id,
+          display_name: p.display_name,
+          sort_order: p.sort_order,
+        })),
+        assignments,
+        status: "unsettled",
+      };
+      // Draft bills update in place; fresh bills POST.
+      const res = isDraft
+        ? await fetch(`/api/bills/${serverBillId}`, {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(payload),
+          })
+        : await ((): Promise<Response> => {
+            const formData = new FormData();
+            formData.append("payload", JSON.stringify(payload));
+            if (pendingReceipt) formData.append("receipt", pendingReceipt);
+            return fetch("/api/bills", { method: "POST", body: formData });
+          })();
       const data = await res.json();
       if (!res.ok) {
         setSave({ kind: "error", message: data.error ?? "Save failed." });
         return;
       }
-      setSave({ kind: "saved", billId: data.billId });
+      const billId = isDraft ? serverBillId! : data.billId;
+      if (isDraft) markFinalized();
+      setSave({ kind: "saved", billId });
     } catch {
       setSave({ kind: "error", message: "Network error while saving." });
     }
@@ -132,11 +148,11 @@ export default function SummaryStep() {
       {save.kind === "saved" ? (
         <div className="flex flex-col gap-2">
           <p className="rounded-lg bg-emerald-50 p-3 text-sm text-emerald-700">
-            ✓ Bill saved. You can find it under{" "}
+            ✓ Bill saved. Manage it — including share links — under{" "}
             <a href="/history" className="font-semibold underline">
               My bills
-            </a>{" "}
-            for 7 days.
+            </a>
+            .
           </p>
           <button
             onClick={resetAll}
@@ -159,7 +175,11 @@ export default function SummaryStep() {
             disabled={save.kind === "saving"}
             className="rounded-lg bg-emerald-600 px-4 py-3 text-sm font-semibold text-white disabled:opacity-50"
           >
-            {save.kind === "saving" ? "Saving…" : "Save bill"}
+            {save.kind === "saving"
+              ? "Saving…"
+              : isDraft
+                ? "Save & finalize draft"
+                : "Save bill"}
           </button>
           {save.kind === "error" && (
             <p className="text-xs text-red-600">{save.message}</p>
